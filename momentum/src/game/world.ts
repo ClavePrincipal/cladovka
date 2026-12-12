@@ -1,3 +1,4 @@
+import type { BonusKind } from './levels';
 import type { Grade, TrickId, ZoneKind } from './tricks';
 
 /** Rooftop solid: walkable top surface, extends infinitely downward. */
@@ -40,7 +41,9 @@ export type DecorKind =
   | 'billboard'
   | 'vents'
   | 'stairhouse'
-  | 'mast';
+  | 'mast'
+  | 'frame'
+  | 'ac';
 
 /** Non-interactive props, drawn on a slightly lighter "back plane" so they never read as obstacles. */
 export interface Decor {
@@ -84,6 +87,19 @@ export interface Zone {
   t: number;
 }
 
+/** One of the five collectibles of a level. 'trick' ones are won by landing the zone's trick perfectly. */
+export interface Bonus {
+  x: number;
+  y: number;
+  kind: BonusKind;
+  /** index 0..4 within the level */
+  idx: number;
+  taken: boolean;
+  /** seconds since taken */
+  t: number;
+  zone: Zone | null;
+}
+
 export interface Hint {
   kind: HintKind;
   /** x where the hint text appears */
@@ -103,9 +119,14 @@ export class World {
   birds: Bird[] = [];
   hints: Hint[] = [];
   zones: Zone[] = [];
+  bonuses: Bonus[] = [];
+  /** x of the finish line (level mode), null in endless mode or before it is generated */
+  finishX: number | null = null;
 
   reset(): void {
     this.zones.length = 0;
+    this.bonuses.length = 0;
+    this.finishX = null;
     this.buildings.length = 0;
     this.obstacles.length = 0;
     this.shards.length = 0;
@@ -172,6 +193,7 @@ export class World {
     keep(this.birds, (b) => b.x > beforeX - 10 && b.y < 80);
     keep(this.hints, (h) => h.at > beforeX - 30);
     keep(this.zones, (z) => z.x1 > beforeX - 10);
+    keep(this.bonuses, (b) => b.x > beforeX - 10);
   }
 
   /** The untouched zone whose window contains x (optionally of one kind). */

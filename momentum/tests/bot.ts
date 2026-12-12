@@ -28,6 +28,18 @@ export function botAct(game: Game, style: BotStyle = DEFAULT): void {
         return;
       }
     }
+    // level bonuses floating over flat roof: jump so the apex meets them
+    if (p.state === 'run') {
+      const apex = Math.max(p.vx, 6) * (12 / 34);
+      for (const b of w.bonuses) {
+        if (b.taken || b.kind !== 'jump') continue;
+        const d = b.x - p.x;
+        if (d > apex - 0.25 && d < apex + 0.25) {
+          p.press('up');
+          return;
+        }
+      }
+    }
     const next = w.nextBuildingAfter(p.x);
     if (here && next && next.x0 - here.x1 < 0.35 && next.top > p.y + 0.3 && next.x0 - right < 1.2) {
       p.press('up');

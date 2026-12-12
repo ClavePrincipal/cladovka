@@ -30,6 +30,8 @@ export class Guard implements PoseSubject {
   /** seconds of the runner's route between him and the runner */
   delay: number = C.startDelay;
   speed: number = C.baseSpeed;
+  /** level-mode multiplier on his speed */
+  speedScale = 1;
   x = -30;
   y = 0;
   prevX = -30;
@@ -207,7 +209,7 @@ export class Guard implements PoseSubject {
       this.vx = Math.max(0, this.vx - 10 * dt);
       return;
     }
-    this.speed = Math.min(C.maxSpeed, C.baseSpeed + (C.rampPerKm * distance) / 1000);
+    this.speed = Math.min(C.maxSpeed, C.baseSpeed + (C.rampPerKm * distance) / 1000) * this.speedScale;
     const cur = this.sample(this.playT);
     // airborne and scripted moves replay in real time; on the ground he runs at his own pace
     let rate = 1;

@@ -105,7 +105,7 @@ describe('signature tricks', () => {
       g.start();
       const counted = new Set<object>();
       let t = 0;
-      while (t < 600 && g.distance < 3000 && g.mode !== 'over') {
+      while (t < 600 && g.distance < 2400 && g.mode !== 'over') {
         botAct(g);
         g.step(TUNING.step);
         for (const e of g.fx) if (e.type === 'specialDone') seen.add(e.id);

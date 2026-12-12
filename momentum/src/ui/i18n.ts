@@ -59,6 +59,25 @@ const ru = {
   gradePerfect: 'Идеально',
   gradeGood: 'Чисто',
   signature: 'Фирменные',
+  levels: 'Уровни',
+  endless: 'Бесконечный',
+  finish: 'ФИНИШ',
+  levelDone: 'Уровень пройден',
+  levelFailed: 'Не вышло',
+  next: 'Дальше',
+  bestTime: 'Лучшее: {t}',
+  parTime: 'Цель: {t}',
+  starFinish: 'Финиш',
+  starBonuses: 'Все бонусы',
+  starTime: 'Быстрее {t}',
+  bonuses: 'Бонусы',
+  progress: 'Пройдено',
+  locked: 'Закрыто',
+  bonusToast: 'Бонус {n} / 5',
+  levelN: 'Уровень {n}',
+  starsTotal: '{n} из {m}',
+  newBest: 'Новое лучшее время',
+  unlockDistrict: 'Пройди последний уровень района «{d}»',
 };
 
 type Dict = typeof ru;
@@ -118,6 +137,25 @@ const en: Dict = {
   gradePerfect: 'Perfect',
   gradeGood: 'Clean',
   signature: 'Signature',
+  levels: 'Levels',
+  endless: 'Endless',
+  finish: 'FINISH',
+  levelDone: 'Level complete',
+  levelFailed: 'Not this time',
+  next: 'Next',
+  bestTime: 'Best: {t}',
+  parTime: 'Target: {t}',
+  starFinish: 'Finish',
+  starBonuses: 'All bonuses',
+  starTime: 'Under {t}',
+  bonuses: 'Bonuses',
+  progress: 'Progress',
+  locked: 'Locked',
+  bonusToast: 'Bonus {n} / 5',
+  levelN: 'Level {n}',
+  starsTotal: '{n} of {m}',
+  newBest: 'New best time',
+  unlockDistrict: 'Finish the last level of {d}',
 };
 
 const HINTS: Record<Lang, Record<HintKind, [string, string]>> = {
@@ -241,6 +279,15 @@ export class I18n {
   }
   zone(kind: ZoneKind): string {
     return ZONE_NAMES[this.lang][kind];
+  }
+  /** 00:42.17 */
+  time(sec: number): string {
+    const s = Math.max(0, sec);
+    const m = Math.floor(s / 60);
+    const r = s - m * 60;
+    const whole = Math.floor(r);
+    const cs = Math.floor((r - whole) * 100);
+    return `${String(m).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
   }
   num(n: number): string {
     return Math.floor(n).toLocaleString(this.lang === 'ru' ? 'ru-RU' : 'en-US');

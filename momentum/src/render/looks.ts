@@ -27,7 +27,8 @@ const base = (o: Partial<Look>): Look => ({
 });
 
 export const OUTFITS: Record<OutfitId, Look> = {
-  street: base({}),
+  // the signature silhouette: hood up, scarf flying
+  street: base({ hood: false, headwear: 'hood' }),
   courier: base({
     top: hex('#e0662a'),
     topTrim: hex('#a84618'),

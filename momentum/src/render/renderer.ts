@@ -1,11 +1,12 @@
-import { clamp, css, easeOutBack, hash2, mix, type RGB } from '../core/math';
+import { clamp, css, easeOutBack, mix, type RGB } from '../core/math';
 import type { Game, Popup, PopupKey } from '../game/game';
-import type { Decor, Obstacle } from '../game/world';
 import { Background } from './background';
 import { paletteAt, type Palette } from './palette';
 import { CharacterArtist, type Light, type Look } from './character';
 import { GUARD, OUTFITS } from './looks';
 import { Animator, POSES, cloneJoints, solve, type Joints } from './rig';
+import { RooftopArtist } from './rooftops';
+import { drawBonuses, drawFinish, drawFinishLabel } from './level';
 import { drawTrickCard, drawZones, type CardLabels } from './zones';
 
 const WHITE: RGB = [255, 255, 255];
@@ -32,6 +33,8 @@ export interface RenderOptions {
   shout?: (kind: number) => string;
   /** trick names and grades for the name card (localised) */
   card?: CardLabels;
+  /** localised "FINISH" */
+  finish?: string;
   startPhase: number;
   high: boolean;
   reduceMotion: boolean;
@@ -47,6 +50,7 @@ export class Renderer {
   private anim = new Animator();
   private joints: Joints | null = null;
   private artist = new CharacterArtist();
+  private roofs = new RooftopArtist();
   private guardAnim = new Animator();
   private guardJ: Joints | null = null;
   private beamDir: [number, number] = [1, 0];
@@ -93,12 +97,13 @@ export class Renderer {
     const { w, h, dpr } = this;
     const cam = game.camera;
     cam.aspect = w / h;
-    const pal = (this.palette = paletteAt(game.player.x - game.startX, o.startPhase));
+    // levels keep one time of day; the endless run cycles through them
+    const pal = (this.palette = paletteAt(game.level ? 0 : game.player.x - game.startX, o.startPhase));
     const ppm = h / cam.viewH;
 
     // ── background (screen space)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.bg.draw(ctx, w, h, cam, pal, this.time, o.high);
+    this.bg.draw(ctx, w, h, cam, pal, this.time, o.high, dpr);
 
     // ── world (metres, y up)
     const sx = cam.shakeX * ppm;
@@ -110,13 +115,15 @@ export class Renderer {
     const viewT = cam.y + cam.viewH / 2 + 1;
 
     const fg = pal.fg;
-    const back = mix(pal.fg, pal.haze, 0.36);
-    this.drawDecor(game, pal, back, viewL, viewR);
-    this.drawBuildings(game, pal, viewL, viewR, viewB);
-    this.drawObstacles(game, pal, back, viewL, viewR);
+    this.roofs.begin(ctx, this.time);
+    this.roofs.decor(game.world, pal, viewL, viewR);
+    this.roofs.buildings(game.world, pal, viewL, viewR, viewB);
+    this.roofs.obstacles(game.world, pal, viewL, viewR);
     this.drawShards(game, o.accent, pal, viewL, viewR);
     this.drawBirds(game, fg, viewL, viewR, viewT);
+    drawFinish(ctx, game, pal, o.accent, this.time, viewL, viewR);
     drawZones(ctx, game, pal, o.accent, this.time, viewL, viewR);
+    drawBonuses(ctx, game, this.time, viewL, viewR);
 
     // the guard and his flashlight go behind the runner
     this.light = sceneLight(pal, w, h);
@@ -137,296 +144,12 @@ export class Renderer {
     this.drawSpeedLines(game, pal, dt, o.reduceMotion);
     this.drawPopups(game, pal, o);
     this.drawShout(game, pal, o);
+    if (o.finish) drawFinishLabel(ctx, game, h, o.finish);
     if (o.card) drawTrickCard(ctx, w, h, game, pal, o.accent, o.card);
     this.drawVignette(game, pal);
   }
 
   // ───────────────────────────── world ─────────────────────────────
-
-  private drawBuildings(game: Game, pal: Palette, l: number, r: number, bottom: number): void {
-    const ctx = this.ctx;
-    const fg = pal.fg;
-    ctx.fillStyle = css(fg);
-    ctx.beginPath();
-    for (const b of game.world.buildings) {
-      if (b.x1 < l || b.x0 > r) continue;
-      ctx.rect(b.x0, bottom, b.x1 - b.x0, b.top - bottom);
-    }
-    ctx.fill();
-
-    // facade: subtle window grid, some lit at night
-    const facade = mix(fg, pal.haze, 0.055);
-    const litC = pal.window;
-    ctx.fillStyle = css(facade);
-    ctx.beginPath();
-    const lit: Array<[number, number, number, number]> = [];
-    for (const b of game.world.buildings) {
-      if (b.x1 < l || b.x0 > r) continue;
-      const style = Math.floor(hash2(b.seed, 3) * 3);
-      const colW = style === 0 ? 1.5 : style === 1 ? 2.4 : 1.2;
-      const winW = style === 1 ? 1.4 : 0.6;
-      const rowH = 3.2;
-      const winH = style === 2 ? 1.9 : 1.2;
-      const inset = 0.8;
-      const usable = b.x1 - b.x0 - inset * 2;
-      if (usable < winW) continue;
-      const cols = Math.max(1, Math.floor(usable / colW));
-      const startX = b.x0 + inset + (usable - cols * colW + (colW - winW)) / 2;
-      for (let row = 0; ; row++) {
-        const y1 = b.top - 1.4 - row * rowH;
-        if (y1 < bottom) break;
-        for (let c = 0; c < cols; c++) {
-          const x = startX + c * colW;
-          if (x + winW < l || x > r) continue;
-          if (pal.windowOn > 0.02 && hash2(b.seed * 131 + row, c) < pal.windowOn * 0.35) lit.push([x, y1 - winH, winW, winH]);
-          else ctx.rect(x, y1 - winH, winW, winH);
-        }
-      }
-    }
-    ctx.fill();
-    if (lit.length) {
-      ctx.fillStyle = css(mix(litC, fg, 0.35), 0.15 + 0.3 * pal.windowOn);
-      ctx.beginPath();
-      for (const [x, y, ww, hh] of lit) ctx.rect(x, y, ww, hh);
-      ctx.fill();
-    }
-
-    // rim light along roof edges + small parapet caps
-    const rim = mix(fg, pal.skyBot, 0.4);
-    ctx.fillStyle = css(rim);
-    ctx.beginPath();
-    for (const b of game.world.buildings) {
-      if (b.x1 < l || b.x0 > r) continue;
-      ctx.rect(b.x0, b.top - 0.05, b.x1 - b.x0, 0.05);
-    }
-    ctx.fill();
-    ctx.fillStyle = css(fg);
-    ctx.beginPath();
-    for (const b of game.world.buildings) {
-      if (b.x1 < l || b.x0 > r) continue;
-      ctx.rect(b.x0, b.top, 0.18, 0.14);
-      ctx.rect(b.x1 - 0.18, b.top, 0.18, 0.14);
-    }
-    ctx.fill();
-  }
-
-  private drawDecor(game: Game, pal: Palette, back: RGB, l: number, r: number): void {
-    const ctx = this.ctx;
-    ctx.fillStyle = css(back);
-    ctx.strokeStyle = css(back);
-    const blink: Array<[number, number]> = [];
-    for (const d of game.world.decor) {
-      if (d.x + d.w < l || d.x > r) continue;
-      this.decorShape(d, blink);
-    }
-    // aircraft warning lights
-    if (blink.length && pal.windowOn > 0.05) {
-      const on = Math.sin(this.time * 3.2) > 0.2;
-      if (on) {
-        ctx.fillStyle = css([255, 70, 60], 0.9);
-        for (const [x, y] of blink) {
-          ctx.beginPath();
-          ctx.arc(x, y, 0.09, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.fillStyle = css([255, 70, 60], 0.18);
-        for (const [x, y] of blink) {
-          ctx.beginPath();
-          ctx.arc(x, y, 0.35, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-  }
-
-  private decorShape(d: Decor, blink: Array<[number, number]>): void {
-    const ctx = this.ctx;
-    const { x, y, w, h } = d;
-    switch (d.kind) {
-      case 'rail': {
-        ctx.lineWidth = 0.05;
-        ctx.beginPath();
-        ctx.moveTo(x, y + h);
-        ctx.lineTo(x + w, y + h);
-        ctx.moveTo(x, y + h * 0.5);
-        ctx.lineTo(x + w, y + h * 0.5);
-        const n = Math.max(1, Math.round(w / 1.2));
-        for (let i = 0; i <= n; i++) {
-          const px = x + (w * i) / n;
-          ctx.moveTo(px, y);
-          ctx.lineTo(px, y + h);
-        }
-        ctx.stroke();
-        break;
-      }
-      case 'antenna': {
-        ctx.lineWidth = 0.07;
-        ctx.beginPath();
-        const cx = x + w / 2;
-        ctx.moveTo(cx, y);
-        ctx.lineTo(cx, y + h);
-        for (let i = 1; i <= 3; i++) {
-          const yy = y + h * (0.45 + i * 0.13);
-          const s = w * (0.6 - i * 0.12);
-          ctx.moveTo(cx - s, yy);
-          ctx.lineTo(cx + s, yy);
-        }
-        ctx.stroke();
-        blink.push([cx, y + h]);
-        break;
-      }
-      case 'mast': {
-        ctx.lineWidth = 0.06;
-        ctx.beginPath();
-        ctx.moveTo(x - 0.5, y);
-        ctx.lineTo(x + w / 2, y + h);
-        ctx.lineTo(x + w + 0.5, y);
-        ctx.moveTo(x + w / 2, y);
-        ctx.lineTo(x + w / 2, y + h);
-        for (let i = 1; i < 6; i++) {
-          const t = i / 6;
-          const half = (1 - t) * (w / 2 + 0.5);
-          ctx.moveTo(x + w / 2 - half, y + h * t);
-          ctx.lineTo(x + w / 2 + half, y + h * t);
-        }
-        ctx.stroke();
-        blink.push([x + w / 2, y + h]);
-        break;
-      }
-      case 'tank': {
-        const legH = h * 0.38;
-        ctx.lineWidth = 0.08;
-        ctx.beginPath();
-        ctx.moveTo(x + 0.2, y);
-        ctx.lineTo(x + 0.35, y + legH);
-        ctx.moveTo(x + w - 0.2, y);
-        ctx.lineTo(x + w - 0.35, y + legH);
-        ctx.moveTo(x + 0.25, y + legH * 0.3);
-        ctx.lineTo(x + w - 0.3, y + legH * 0.75);
-        ctx.moveTo(x + w - 0.25, y + legH * 0.3);
-        ctx.lineTo(x + 0.3, y + legH * 0.75);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.rect(x + 0.1, y + legH, w - 0.2, h - legH - 0.5);
-        ctx.moveTo(x, y + h - 0.5);
-        ctx.lineTo(x + w / 2, y + h);
-        ctx.lineTo(x + w, y + h - 0.5);
-        ctx.closePath();
-        ctx.fill();
-        break;
-      }
-      case 'dish': {
-        ctx.lineWidth = 0.07;
-        ctx.beginPath();
-        ctx.moveTo(x + w / 2, y);
-        ctx.lineTo(x + w / 2, y + h * 0.55);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.ellipse(x + w / 2, y + h * 0.65, w * 0.5, h * 0.32, -0.6, 0, Math.PI);
-        ctx.fill();
-        break;
-      }
-      case 'billboard': {
-        const legH = h * 0.4;
-        ctx.lineWidth = 0.09;
-        ctx.beginPath();
-        for (const lx of [x + w * 0.2, x + w * 0.8]) {
-          ctx.moveTo(lx, y);
-          ctx.lineTo(lx, y + legH);
-        }
-        ctx.moveTo(x + w * 0.2, y + legH * 0.2);
-        ctx.lineTo(x + w * 0.8, y + legH * 0.9);
-        ctx.stroke();
-        ctx.fillRect(x, y + legH, w, h - legH);
-        break;
-      }
-      case 'vents': {
-        const n = Math.max(1, Math.round(w / 0.5));
-        ctx.beginPath();
-        for (let i = 0; i < n; i++) {
-          const vh = h * (0.5 + hash2(d.seed, i) * 0.5);
-          const vx = x + (w * i) / n;
-          ctx.rect(vx, y, 0.28, vh);
-          ctx.rect(vx - 0.06, y + vh - 0.08, 0.4, 0.1);
-        }
-        ctx.fill();
-        break;
-      }
-      case 'stairhouse': {
-        ctx.beginPath();
-        ctx.rect(x, y, w, h);
-        ctx.rect(x - 0.1, y + h, w + 0.2, 0.12);
-        ctx.fill();
-        break;
-      }
-    }
-  }
-
-  private drawObstacles(game: Game, pal: Palette, back: RGB, l: number, r: number): void {
-    const fg = pal.fg;
-    const rim = mix(fg, pal.skyBot, 0.35);
-    const detail = mix(fg, pal.haze, 0.12);
-    for (const o of game.world.obstacles) {
-      if (o.x1 < l || o.x0 > r) continue;
-      if (o.kind === 'box') this.drawBox(o, fg, rim, detail);
-      else this.drawBar(o, fg, rim, detail, back);
-    }
-  }
-
-  private drawBox(o: Obstacle, fg: RGB, rim: RGB, detail: RGB): void {
-    const ctx = this.ctx;
-    const w = o.x1 - o.x0;
-    const h = o.y1 - o.y0;
-    ctx.fillStyle = css(fg);
-    ctx.fillRect(o.x0, o.y0, w, h);
-    // little feet, lid and a fan grille: reads as a rooftop AC unit
-    ctx.fillStyle = css(rim);
-    ctx.fillRect(o.x0, o.y1 - 0.04, w, 0.04);
-    ctx.strokeStyle = css(detail);
-    ctx.lineWidth = 0.035;
-    const r = Math.min(h, w) * 0.3;
-    const cx = o.x0 + w * (w > 1.2 ? 0.32 : 0.5);
-    const cy = o.y0 + h * 0.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.moveTo(cx - r, cy);
-    ctx.lineTo(cx + r, cy);
-    ctx.moveTo(cx, cy - r);
-    ctx.lineTo(cx, cy + r);
-    if (w > 1.2) {
-      for (let i = 0; i < 4; i++) {
-        const yy = o.y0 + h * (0.25 + i * 0.16);
-        ctx.moveTo(o.x0 + w * 0.6, yy);
-        ctx.lineTo(o.x1 - 0.12, yy);
-      }
-    }
-    ctx.stroke();
-  }
-
-  private drawBar(o: Obstacle, fg: RGB, rim: RGB, detail: RGB, back: RGB): void {
-    const ctx = this.ctx;
-    const w = o.x1 - o.x0;
-    const roof = o.y0 - 1.07;
-    // supports stand on the back plane, so the path underneath reads as open
-    ctx.strokeStyle = css(back);
-    ctx.lineWidth = 0.1;
-    ctx.beginPath();
-    for (const lx of [o.x0 + 0.25, o.x1 - 0.25]) {
-      ctx.moveTo(lx, roof);
-      ctx.lineTo(lx, o.y0);
-    }
-    ctx.stroke();
-    ctx.fillStyle = css(fg);
-    ctx.fillRect(o.x0, o.y0, w, o.y1 - o.y0);
-    ctx.fillStyle = css(rim);
-    ctx.fillRect(o.x0, o.y0, w, 0.045);
-    ctx.strokeStyle = css(detail);
-    ctx.lineWidth = 0.04;
-    ctx.strokeRect(o.x0 + 0.15, o.y0 + 0.2, w - 0.3, o.y1 - o.y0 - 0.35);
-    // lamp heads on top
-    ctx.fillStyle = css(fg);
-    for (let x = o.x0 + 0.4; x < o.x1 - 0.2; x += 0.9) ctx.fillRect(x, o.y1, 0.06, 0.25);
-  }
 
   private drawShards(game: Game, accent: RGB, pal: Palette, l: number, r: number): void {
     const ctx = this.ctx;
@@ -562,7 +285,7 @@ export class Renderer {
       left.push([sc[i].x + nx * wdt, sc[i].y + ny * wdt]);
       right.push([sc[i].x - nx * wdt, sc[i].y - ny * wdt]);
     }
-    ctx.fillStyle = css(accent);
+    ctx.fillStyle = css(mix(accent, this.light.tint, 0.22));
     ctx.beginPath();
     ctx.moveTo(left[0][0], left[0][1]);
     for (let i = 1; i < left.length; i++) ctx.lineTo(left[i][0], left[i][1]);
@@ -865,19 +588,19 @@ export class Renderer {
   }
 }
 
-/** Light for characters: tint toward the scene silhouette, rim from the sun / moon position on screen. */
+/** Light for characters: they read as silhouettes against the sky, with a warm rim from the sun on screen. */
 export function sceneLight(pal: Palette, w: number, h: number): Light {
-  const dx = 0.43 * (w / Math.max(1, h));
+  const dx = 0.36 * (w / Math.max(1, h));
   const dy = 0.62 - pal.sunY;
   const len = Math.hypot(dx, dy) || 1;
   const night = pal.stars;
   return {
     dir: [dx / len, dy / len],
-    rim: mix(mix(pal.sunGlow, pal.sun, 0.45), WHITE, 0.15),
-    rimAmt: 0.42 + 0.22 * (1 - night),
-    rimW: 0.017,
-    tint: pal.fg,
-    tintAmt: 0.3 + 0.24 * night,
-    far: 0.2,
+    rim: mix(mix(pal.sunGlow, pal.sun, 0.35), WHITE, 0.2),
+    rimAmt: 0.62 + 0.18 * (1 - night),
+    rimW: 0.02,
+    tint: mix(pal.fg, pal.skyTop, 0.06),
+    tintAmt: 0.84 + 0.08 * night,
+    far: 0.08,
   };
 }

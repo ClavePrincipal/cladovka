@@ -7,7 +7,7 @@ import type { Frame, Joints, V2 } from './rig';
  * Lighting is a tint toward the scene's silhouette colour plus a rim light on the side facing the sun.
  */
 
-export type Headwear = 'none' | 'cap' | 'beanie' | 'guard' | 'band';
+export type Headwear = 'none' | 'cap' | 'beanie' | 'guard' | 'band' | 'hood';
 
 export interface Look {
   top: RGB;
@@ -164,6 +164,12 @@ const SHAPES = {
   guardCap: poly([-0.115, 0.03, -0.118, 0.09, -0.09, 0.15, 0.0, 0.17, 0.08, 0.15, 0.115, 0.1, 0.21, 0.07, 0.212, 0.052, 0.112, 0.045, 0.0, 0.05, -0.08, 0.035], false),
   beanie: poly([-0.118, -0.005, -0.12, 0.07, -0.08, 0.135, 0.0, 0.158, 0.07, 0.14, 0.11, 0.09, 0.118, 0.05, 0.0, 0.04], true),
   band: poly([-0.118, 0.035, 0.112, 0.06, 0.112, 0.085, -0.115, 0.065], false),
+  // hood worn up: a peaked crown, drapes onto the shoulders, the face shows through the opening
+  hoodUp: poly(
+    [0.088, 0.11, 0.035, 0.162, -0.05, 0.172, -0.13, 0.13, -0.165, 0.04, -0.16, -0.06, -0.125, -0.145, -0.06, -0.2, 0.03, -0.18, 0.062, -0.1, 0.07, -0.02, 0.074, 0.06],
+    true,
+  ),
+  hoodEdge: poly([0.088, 0.11, 0.074, 0.06, 0.07, -0.02, 0.062, -0.1, 0.05, -0.1, 0.056, -0.02, 0.058, 0.06, 0.07, 0.105], true),
   // foot frame: origin ankle, x toward toes, sole at y = −0.08
   sneaker: poly([-0.07, -0.062, -0.074, -0.005, -0.045, 0.03, 0.005, 0.03, 0.06, 0.005, 0.14, -0.02, 0.19, -0.035, 0.208, -0.055, 0.2, -0.064], true),
   sneakerSole: poly([-0.082, -0.058, 0.212, -0.058, 0.222, -0.07, 0.205, -0.086, -0.062, -0.086, -0.082, -0.074], false),
@@ -226,8 +232,8 @@ export class CharacterArtist {
     if (look.hood && !this.flat) this.local(CHEST.hoodInner, j.fChest, this.tone(look.topTrim, false, 0.18), false);
     if (!look.hood && !this.flat) this.local(CHEST.collar, j.fChest, this.tone(look.topTrim, false), true);
     if (o.scarf) {
-      this.local(CHEST.scarfWrap, j.fChest, this.flat ?? this.tone(o.scarf, false, -0.15), true);
-      this.local(CHEST.scarfKnot, j.fChest, this.flat ?? this.tone(o.scarf, false, -0.1), true);
+      this.local(CHEST.scarfWrap, j.fChest, this.flat ?? this.accent(o.scarf, 0.38), true);
+      this.local(CHEST.scarfKnot, j.fChest, this.flat ?? this.accent(o.scarf, 0.3), true);
     }
     this.head(j, look);
 
@@ -320,7 +326,7 @@ export class CharacterArtist {
     this.fill(hb, this.tone(look.topTrim, false), true);
     if (look.hood) this.local(TORSO.pocket, j.fTorso, this.tone(look.topTrim, false, 0.12), false);
     if (look.vest) {
-      for (const y of [0.26, 0.4]) this.localLine(j.fTorso, -0.12, y, 0.125, y, this.tone(look.vest, false, -0.2), 0.03);
+      for (const y of [0.26, 0.4]) this.localLine(j.fTorso, -0.12, y, 0.125, y, this.accent(look.vest, 0.35), 0.03);
     }
     if (look.belt) {
       this.localLine(j.fTorso, -0.125, 0.0, 0.122, 0.0, this.tone(look.belt, false), 0.035);
@@ -344,7 +350,9 @@ export class CharacterArtist {
     }
     this.local(SHAPES.ear, f, this.tone(look.skin, false, 0.12), false);
     const hair = this.tone(look.hair, false);
-    if (look.headwear !== 'beanie' && look.headwear !== 'guard') {
+    if (look.headwear === 'hood') {
+      // hair is under the hood
+    } else if (look.headwear !== 'beanie' && look.headwear !== 'guard') {
       if (look.hairStyle === 'messy') this.local(SHAPES.hairMessy, f, hair, true);
       else if (look.hairStyle === 'tied') {
         this.local(SHAPES.bun, f, hair, true);
@@ -375,6 +383,10 @@ export class CharacterArtist {
       case 'band':
         this.local(SHAPES.band, f, c, false);
         break;
+      case 'hood':
+        this.local(SHAPES.hoodUp, f, this.tone(look.top, false), true);
+        if (!this.flat) this.local(SHAPES.hoodEdge, f, this.tone(look.topTrim, false, 0.3), false);
+        break;
       default:
         break;
     }
@@ -396,6 +408,12 @@ export class CharacterArtist {
     if (darken > 0) col = mix(col, L.tint, darken);
     else if (darken < 0) col = mix(col, c, -darken);
     return col;
+  }
+
+  /** Colours that stay readable on a silhouette (scarf, reflective strips). */
+  private accent(c: RGB, pull: number): RGB {
+    if (this.flat) return this.flat;
+    return mix(c, this.light.tint, pull);
   }
 
   private rimOf(c: RGB): RGB {

@@ -36,14 +36,14 @@ interface PaletteDef {
 }
 
 const DEFS: PaletteDef[] = [
-  // dawn
-  { skyTop: '#3b4778', skyMid: '#c48fa3', skyBot: '#ffd2ab', sun: '#fff4e2', sunGlow: '#ffb48a', haze: '#f0b6a6', fg: '#191624', window: '#ffe2b8', windowOn: 0.12, stars: 0.18, text: '#1a1623', sunY: 0.52, sunSize: 1.1, moon: 0 },
-  // day
-  { skyTop: '#64a8db', skyMid: '#a6d1ea', skyBot: '#eef6f6', sun: '#ffffff', sunGlow: '#fff4cf', haze: '#d3e6ee', fg: '#131a25', window: '#ffffff', windowOn: 0, stars: 0, text: '#141a24', sunY: 0.15, sunSize: 0.85, moon: 0 },
-  // dusk
-  { skyTop: '#2a1d4d', skyMid: '#b24f6c', skyBot: '#ffae69', sun: '#ffe7a6', sunGlow: '#ff874a', haze: '#df7d61', fg: '#170f1b', window: '#ffc978', windowOn: 0.3, stars: 0.3, text: '#1b111c', sunY: 0.58, sunSize: 1.3, moon: 0 },
-  // night
-  { skyTop: '#050916', skyMid: '#111b36', skyBot: '#283960', sun: '#eef2ff', sunGlow: '#5f78bd', haze: '#23345a', fg: '#04060c', window: '#ffc66e', windowOn: 0.5, stars: 1, text: '#e9edff', sunY: 0.13, sunSize: 0.6, moon: 1 },
+  // dawn: cold blue above, rose and peach at the horizon
+  { skyTop: '#47548a', skyMid: '#a79fc0', skyBot: '#f2c3a6', sun: '#fff7ea', sunGlow: '#ffbf93', haze: '#d6bcc4', fg: '#0c0e17', window: '#ffe2b8', windowOn: 0.07, stars: 0.12, text: '#141220', sunY: 0.46, sunSize: 1.05, moon: 0 },
+  // day: high, clean light
+  { skyTop: '#4f86c0', skyMid: '#97bfdf', skyBot: '#e3ecf1', sun: '#fffdf6', sunGlow: '#fff0cc', haze: '#c3d4e2', fg: '#0d121b', window: '#ffffff', windowOn: 0, stars: 0, text: '#121823', sunY: 0.17, sunSize: 0.85, moon: 0 },
+  // golden hour: lavender-blue sky, a big low sun, peach haze
+  { skyTop: '#5d6d9c', skyMid: '#a6a8c8', skyBot: '#f4c79d', sun: '#fff6e2', sunGlow: '#ffb877', haze: '#cdb7bf', fg: '#0a0c14', window: '#ffc978', windowOn: 0.07, stars: 0.06, text: '#13111b', sunY: 0.42, sunSize: 1.2, moon: 0 },
+  // night: deep blue, warm windows, moon
+  { skyTop: '#050914', skyMid: '#0f1a33', skyBot: '#24365c', sun: '#eef2ff', sunGlow: '#5f78bd', haze: '#1f2f52', fg: '#03050a', window: '#ffc66e', windowOn: 0.55, stars: 1, text: '#e9edff', sunY: 0.16, sunSize: 0.6, moon: 1 },
 ];
 
 const PALETTES: Palette[] = DEFS.map((d) => ({

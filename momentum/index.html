@@ -19,16 +19,19 @@
 
       <div id="hud" class="hidden" aria-hidden="true">
         <div class="hud-left">
-          <div id="hud-dist">0</div>
-          <div id="hud-best"></div>
+          <button id="btn-pause" class="hud-box" data-action="pause" aria-label="Pause"><span></span><span></span></button>
+          <div class="hud-box hud-time">
+            <div id="hud-main">00:00.00</div>
+            <div id="hud-sub"></div>
+            <div id="hud-prog"><i></i></div>
+          </div>
         </div>
         <div class="hud-center">
           <div id="flow"><i></i><i></i><i></i><i></i></div>
           <div id="flow-label"></div>
         </div>
         <div class="hud-right">
-          <div id="hud-score">0</div>
-          <button id="btn-pause" data-action="pause" aria-label="Pause"><span></span><span></span></button>
+          <div class="hud-box hud-pill"><span id="hud-pill">0</span><i id="hud-dia" class="dia"></i></div>
         </div>
       </div>
 

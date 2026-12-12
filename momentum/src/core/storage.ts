@@ -1,3 +1,4 @@
+import type { LevelProgress } from '../game/levels';
 import type { Lang } from '../ui/i18n';
 
 export type Sensitivity = 'low' | 'normal' | 'high';
@@ -20,6 +21,8 @@ export interface SaveData {
   runs: number;
   tutorialDone: boolean;
   scarf: number;
+  /** story mode progress by level id */
+  levels: Record<string, LevelProgress>;
   settings: Settings;
 }
 
@@ -35,6 +38,7 @@ export function defaultSave(): SaveData {
     runs: 0,
     tutorialDone: false,
     scarf: 0,
+    levels: {},
     settings: {
       sound: true,
       music: true,
@@ -53,7 +57,10 @@ export function loadSave(): SaveData {
     const raw = localStorage.getItem(KEY);
     if (!raw) return base;
     const data = JSON.parse(raw) as Partial<SaveData>;
-    return { ...base, ...data, settings: { ...base.settings, ...(data.settings ?? {}) } };
+    const out: SaveData = { ...base, ...data, settings: { ...base.settings, ...(data.settings ?? {}) } };
+    if (typeof out.scarf !== 'number' || out.scarf < 0) out.scarf = 0;
+    if (!out.levels || typeof out.levels !== 'object') out.levels = {};
+    return out;
   } catch {
     return base;
   }

@@ -277,6 +277,15 @@ export class Audio {
         this.chime(4 + Math.min(e.chain, 5) * 2, e.sketchy ? 0.07 : 0.13);
         if (!e.sketchy) this.chime(6 + Math.min(e.chain, 5) * 2, 0.07);
         break;
+      case 'bonus':
+        [0, 4, 7, 11].forEach((st, i) => this.tone(noteHz(12 + st + e.count, 523.25), 0.4, 0.07, 'sine', i * 0.05, undefined, true));
+        this.burst(0.25, 0.05, 'bandpass', 5000, 2);
+        break;
+      case 'finish':
+        [0, 7, 12, 16, 19].forEach((st, i) => this.tone(noteHz(st, 261.63), 1.4, 0.08, 'triangle', i * 0.07, undefined, true));
+        this.tone(65.4, 1.2, 0.2, 'sine', 0);
+        this.burst(0.9, 0.06, 'bandpass', 600, 1, 0, 7000);
+        break;
       case 'special':
         // whoosh rising into the slow-motion, with a struck bell on a perfect hit
         this.burst(0.55, 0.12, 'bandpass', 300, 1.4, 0, 4200);

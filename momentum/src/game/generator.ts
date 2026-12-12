@@ -1,7 +1,9 @@
 import { RNG, clamp } from '../core/math';
 import { TUNING } from './tuning';
+import type { LevelDef } from './levels';
 import type { ZoneKind } from './tricks';
-import type { Building, DecorKind, HintKind, World } from './world';
+import type { BonusKind } from './levels';
+import type { Building, DecorKind, HintKind, World, Zone } from './world';
 
 const T = TUNING;
 const HW = T.body.halfWidth;
@@ -56,13 +58,25 @@ export class Generator {
   private nextZoneAt = 60;
   tutorialEndX = 0;
 
+  /** level mode: where the five bonuses go, and the finish line */
+  private level: LevelDef | null;
+  private bonusAt: number[] = [];
+  private bonusIdx = 0;
+  private finished = false;
+
   constructor(
     private world: World,
     seed: number,
     tutorial: boolean,
+    level: LevelDef | null = null,
   ) {
     this.rng = new RNG(seed);
     this.tutorial = tutorial ? ['jump', 'vault', 'slide', 'climb', 'trick', 'roll', 'zone', 'go'] : null;
+    this.level = level;
+    if (level) {
+      const n = level.bonuses.length;
+      for (let i = 0; i < n; i++) this.bonusAt.push(level.length * (0.1 + (0.78 * i) / (n - 1)));
+    }
   }
 
   get inTutorial(): boolean {
@@ -116,6 +130,8 @@ export class Generator {
   }
 
   private difficulty(distance: number): number {
+    const L = this.level;
+    if (L) return clamp(L.diff0 + L.diffSpan * clamp(this.cursor / L.length, 0, 1), 0, 1);
     return clamp(distance / 2600, 0, 1);
   }
 
@@ -191,6 +207,21 @@ export class Generator {
     const d = this.difficulty(distance);
     const r = this.rng;
     const top = this.top;
+    if (this.level) {
+      if (this.finished) {
+        this.flatRun(40);
+        return;
+      }
+      if (this.cursor >= this.level.length - 6) {
+        this.finishLine();
+        return;
+      }
+      if (this.bonusIdx < this.bonusAt.length && this.cursor >= this.bonusAt[this.bonusIdx]) {
+        this.bonusPattern(this.level.bonuses[this.bonusIdx], this.bonusIdx, d);
+        this.bonusIdx++;
+        return;
+      }
+    }
     const options: Array<[Pattern, number]> = [
       ['gap', 3.2],
       ['box', 2.4],
@@ -331,6 +362,65 @@ export class Generator {
         this.gap(r.range(2.4, 3.4), this.heightDelta(-1.6, 0.3), false);
         this.flatRun(r.range(4.2, 5.5));
         break;
+    }
+  }
+
+  // ───────────────────────── level mode ─────────────────────────
+
+  private finishLine(): void {
+    this.keepClear();
+    this.flatRun(5);
+    this.world.finishX = this.cursor;
+    this.flatRun(70);
+    this.finished = true;
+  }
+
+  private addBonus(kind: BonusKind, idx: number, x: number, y: number, zone: Zone | null = null): void {
+    this.world.bonuses.push({ x, y, kind, idx, taken: false, t: 0, zone });
+  }
+
+  /** A feature built around one of the level's five bonuses. */
+  private bonusPattern(kind: BonusKind, idx: number, d: number): void {
+    const r = this.rng;
+    switch (kind) {
+      case 'jump':
+        // floating high over a clean stretch of roof: only a deliberate jump reaches it
+        // (a fixed, generous run-up: never right after a landing)
+        this.keepClear();
+        this.flatRun(r.range(5.5, 6.5));
+        this.addBonus(kind, idx, this.cursor + 3.2, this.top + 3.0);
+        this.flatRun(r.range(8, 9.5));
+        break;
+      case 'gap': {
+        this.approach(d);
+        const edge = this.cursor;
+        const top = this.top;
+        const before = this.world.buildings.length;
+        this.gap(r.range(2.3, 2.9), 0, false);
+        const w = this.world.buildings.length > before ? this.cursor - edge : 2.4;
+        this.addBonus(kind, idx, edge + w / 2, top + 2.65);
+        this.flatRun(r.range(4.5, 6));
+        break;
+      }
+      case 'slide': {
+        this.approach(d);
+        const len = r.range(1.6, 2.2);
+        this.addBonus(kind, idx, this.cursor + len / 2, this.top + 0.5);
+        this.bar(len);
+        this.flatRun(r.range(3.6, 5));
+        break;
+      }
+      case 'trick': {
+        // a vault zone with the bonus above its icon: land the signature trick perfectly to win it
+        this.approach(d);
+        this.keepClear();
+        this.zone('vault', this.cursor, this.top + 2.55, this.cursor + 0.6);
+        const z = this.world.zones[this.world.zones.length - 1];
+        this.addBonus(kind, idx, z.ix, z.iy + 1.05, z);
+        this.box();
+        this.flatRun(r.range(4, 5.5));
+        break;
+      }
     }
   }
 
@@ -491,8 +581,10 @@ export class Generator {
         ['dish', 0.9],
         ['billboard', len > 9 ? 0.6 : 0],
         ['vents', 1.4],
-        ['stairhouse', len > 7 ? 0.7 : 0],
+        ['stairhouse', len > 7 ? 0.8 : 0],
         ['mast', 0.4],
+        ['frame', len > 8 ? 0.45 : 0],
+        ['ac', 0.7],
       ]);
       let dw = 1;
       let dh = 1;
@@ -524,6 +616,14 @@ export class Generator {
         case 'mast':
           dw = 0.3;
           dh = r.range(7, 11);
+          break;
+        case 'frame':
+          dw = r.range(2.2, 3.4);
+          dh = r.range(5, 8.5);
+          break;
+        case 'ac':
+          dw = r.range(1.2, 3.3);
+          dh = r.range(0.8, 1.1);
           break;
       }
       if (x + dw > x1 - 0.3) break;

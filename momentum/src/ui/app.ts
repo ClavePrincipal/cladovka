@@ -4,6 +4,20 @@ import { loadSave, writeSave, type SaveData } from '../core/storage';
 import { Game, type FxEvent } from '../game/game';
 import { HapticsOut, exitApp, initNative, type HapticKind } from '../platform/native';
 import { phaseIndex } from '../render/palette';
+import {
+  BONUSES_PER_LEVEL,
+  DISTRICTS,
+  LEVELS,
+  LEVELS_PER_DISTRICT,
+  STAR_BONUSES,
+  STAR_FINISH,
+  STAR_TIME,
+  isUnlocked,
+  nextLevel,
+  starCount,
+  starsOf,
+  type LevelDef,
+} from '../game/levels';
 import type { Grade, TrickId } from '../game/tricks';
 import { Renderer } from '../render/renderer';
 import { GOLD } from '../render/zones';
@@ -11,7 +25,7 @@ import { I18n, detectLang } from './i18n';
 import { Input, type InputAction } from './input';
 import { SCARVES } from './scarves';
 
-type Screen = 'menu' | 'play' | 'pause' | 'over' | 'settings' | 'style';
+type Screen = 'menu' | 'play' | 'pause' | 'over' | 'settings' | 'style' | 'levels';
 
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -40,9 +54,12 @@ export class App {
   private canvas = $<HTMLCanvasElement>('#game');
   private els = {
     hud: $('#hud'),
-    dist: $('#hud-dist'),
-    best: $('#hud-best'),
-    score: $('#hud-score'),
+    main: $('#hud-main'),
+    sub: $('#hud-sub'),
+    prog: $('#hud-prog'),
+    progBar: $('#hud-prog i'),
+    pill: $('#hud-pill'),
+    dia: $('#hud-dia'),
     flowSegs: Array.from(document.querySelectorAll<HTMLElement>('#flow i')),
     flowLabel: $('#flow-label'),
     hint: $('#hint'),
@@ -51,7 +68,10 @@ export class App {
     screen: $('#screen'),
     rotate: $('#rotate'),
   };
-  private hud = { dist: -1, score: -1, flow: '', level: -1, best: '' };
+  private hud = { main: '', sub: '', pill: '', prog: -1, flow: '', level: -1, mode: '' };
+  /** the story level being played (null = endless / tutorial) */
+  private currentLevel: LevelDef | null = null;
+  private levelTab = 0;
   private hintKey = '';
   private lastPhase = -1;
   private recordToastShown = false;
@@ -125,6 +145,7 @@ export class App {
       label: (k) => this.i18n.popup(k),
       shout: (k) => this.i18n.t(k ? 'shoutGot' : 'shoutStop'),
       card: this.cardLabels,
+      finish: this.i18n.t('finish'),
       accent,
       startPhase: this.startPhase,
       high: this.save.settings.quality === 'high',
@@ -168,14 +189,11 @@ export class App {
   }
 
   private syncColors(accent: RGB): void {
-    const pal = this.renderer.palette;
-    const key = pal.text.map(Math.round).join() + '|' + pal.skyBot.map(Math.round).join() + '|' + accent.join();
+    // the UI is dark glass over the scene; only the accent follows the scarf
+    const key = accent.join();
     if (key === this.ink) return;
     this.ink = key;
-    const s = document.documentElement.style;
-    s.setProperty('--ink', pal.text.map(Math.round).join(', '));
-    s.setProperty('--paper', pal.skyBot.map(Math.round).join(', '));
-    s.setProperty('--accent', css(accent));
+    document.documentElement.style.setProperty('--accent', css(accent));
   }
 
   // ───────────────────────────── input ─────────────────────────────
@@ -189,8 +207,8 @@ export class App {
       if (this.screen === 'play') this.pause();
       else this.back();
     } else if (k === 'confirm') {
-      if (this.screen === 'menu') this.play();
-      else if (this.screen === 'over') this.retry();
+      if (this.screen === 'menu') this.action('play');
+      else if (this.screen === 'over') this.action(this.game.stats.cause === 'finish' && this.currentLevel && nextLevel(this.currentLevel) ? 'next' : 'retry');
       else if (this.screen === 'pause') this.resume();
     }
   }
@@ -207,6 +225,9 @@ export class App {
       case 'style':
         this.go(this.returnTo);
         break;
+      case 'levels':
+        this.toMenu();
+        break;
       case 'over':
         this.toMenu();
         break;
@@ -221,7 +242,34 @@ export class App {
     const s = this.save.settings;
     switch (name) {
       case 'play':
-        return this.play();
+        if (!this.save.tutorialDone) return this.play(true);
+        this.levelTab = this.defaultTab();
+        return this.go('levels');
+      case 'levels':
+        if (this.screen === 'over' || this.screen === 'pause') {
+          this.game.setup({});
+          this.startPhase = phaseFromClock();
+          this.renderer.resetCosmetics();
+        }
+        this.levelTab = this.currentLevel ? this.currentLevel.district : this.defaultTab();
+        return this.go('levels');
+      case 'district': {
+        const d = Number(value);
+        if (d >= 0 && d < DISTRICTS.length) this.levelTab = d;
+        return this.go('levels');
+      }
+      case 'level': {
+        const l = LEVELS.find((x) => x.id === value);
+        if (l && isUnlocked(l, this.save.levels)) this.startLevel(l);
+        return;
+      }
+      case 'next': {
+        const n = this.currentLevel ? nextLevel(this.currentLevel) : null;
+        if (n) return this.startLevel(n);
+        return this.go('levels');
+      }
+      case 'endless':
+        return this.startEndless();
       case 'tutorial':
         return this.play(true);
       case 'pause':
@@ -308,9 +356,12 @@ export class App {
       case 'style':
         ui.innerHTML = this.styleHtml();
         break;
+      case 'levels':
+        ui.innerHTML = this.levelsHtml();
+        break;
     }
     const first = ui.firstElementChild as HTMLElement | null;
-    if (first && screen !== 'settings' && screen !== 'style') {
+    if (first && screen !== 'settings' && screen !== 'style' && screen !== 'levels') {
       first.classList.remove('fade-in');
       void first.offsetWidth;
       first.classList.add('fade-in');
@@ -324,25 +375,49 @@ export class App {
 
   private play(tutorial = !this.save.tutorialDone): void {
     this.audio.unlock();
+    this.currentLevel = null;
     if (tutorial || this.game.mode !== 'menu') {
       this.game.setup({ tutorial });
       this.renderer.resetCosmetics();
     }
+    this.startPhase = phaseFromClock();
+    this.beginRun();
+  }
+
+  private startLevel(l: LevelDef): void {
+    this.audio.unlock();
+    this.currentLevel = l;
+    this.game.setup({ level: l });
+    this.renderer.resetCosmetics();
+    this.startPhase = DISTRICTS[l.district].phase;
+    this.beginRun();
+  }
+
+  private startEndless(): void {
+    this.audio.unlock();
+    this.currentLevel = null;
+    this.game.setup({});
+    this.renderer.resetCosmetics();
+    this.startPhase = phaseFromClock();
     this.beginRun();
   }
 
   private retry(): void {
-    this.game.setup({});
-    this.renderer.resetCosmetics();
-    this.beginRun();
+    if (this.currentLevel) return this.startLevel(this.currentLevel);
+    this.startEndless();
+  }
+
+  /** District of the first level not yet finished. */
+  private defaultTab(): number {
+    const l = LEVELS.find((x) => !(this.save.levels[x.id]?.best > 0)) ?? LEVELS[LEVELS.length - 1];
+    return l.district;
   }
 
   private beginRun(): void {
-    this.startPhase = phaseFromClock();
     this.overShown = false;
     this.recordToastShown = this.save.bestDistance <= 0;
     this.lastPhase = phaseIndex(0, this.startPhase);
-    this.hud = { dist: -1, score: -1, flow: '', level: -1, best: '' };
+    this.hud = { main: '', sub: '', pill: '', prog: -1, flow: '', level: -1, mode: '' };
     this.shardsBefore = this.save.totalShards;
     this.game.start();
     this.go('play');
@@ -360,6 +435,7 @@ export class App {
 
   private toMenu(): void {
     this.game.setup({});
+    this.startPhase = phaseFromClock();
     this.showMenu();
   }
 
@@ -406,6 +482,17 @@ export class App {
       case 'shard':
         h('select');
         break;
+      case 'bonus':
+        h('success');
+        this.showToast(this.i18n.t('bonusToast', { n: e.count }));
+        this.els.pill.parentElement!.classList.remove('pop');
+        void this.els.pill.offsetWidth;
+        this.els.pill.parentElement!.classList.add('pop');
+        break;
+      case 'finish':
+        h('success');
+        this.renderer.doFlash([255, 255, 255], 0.35);
+        break;
       case 'flowUp':
         h('success');
         this.renderer.doFlash(this.accent, 0.08);
@@ -449,29 +536,53 @@ export class App {
 
   private updateHud(): void {
     const g = this.game;
-    const d = Math.floor(g.distance);
-    if (d !== this.hud.dist) {
-      this.hud.dist = d;
-      this.els.dist.innerHTML = `${this.i18n.num(d)}<small>${this.i18n.t('m')}</small>`;
+    const t = this.i18n;
+    const L = this.currentLevel;
+    const mode = L ? 'level' : 'endless';
+    if (mode !== this.hud.mode) {
+      this.hud.mode = mode;
+      this.els.prog.classList.toggle('hidden', !L);
+      this.els.dia.classList.toggle('hidden', !L);
+    }
+    let main: string;
+    let sub: string;
+    let pill: string;
+    if (L) {
+      main = t.time(g.stats.time);
+      const best = this.save.levels[L.id]?.best ?? 0;
+      sub = best > 0 ? t.t('bestTime', { t: t.time(best) }) : t.t('parTime', { t: t.time(L.par) });
+      pill = `${g.stats.bonuses} / ${BONUSES_PER_LEVEL}`;
+      const pr = Math.round(g.progress * 200) / 200;
+      if (pr !== this.hud.prog) {
+        this.hud.prog = pr;
+        this.els.progBar.style.width = `${pr * 100}%`;
+      }
+    } else {
+      const d = Math.floor(g.distance);
+      main = `${t.num(d)} ${t.t('m')}`;
+      sub = this.save.bestDistance > 0 ? `${t.t('best')} ${t.num(this.save.bestDistance)} ${t.t('m')}` : '';
+      pill = t.num(g.totalScore);
       if (!this.recordToastShown && d > this.save.bestDistance) {
         this.recordToastShown = true;
-        this.showToast(this.i18n.t('recordToast'));
+        this.showToast(t.t('recordToast'));
       }
       const ph = phaseIndex(d, this.startPhase);
       if (ph !== this.lastPhase) {
         this.lastPhase = ph;
-        this.showBanner(this.i18n.t(`phase${ph}` as 'phase0'));
+        this.showBanner(t.t(`phase${ph}` as 'phase0'));
       }
     }
-    const best = this.save.bestDistance > 0 ? `${this.i18n.t('best')} ${this.i18n.num(this.save.bestDistance)} ${this.i18n.t('m')}` : '';
-    if (best !== this.hud.best) {
-      this.hud.best = best;
-      this.els.best.textContent = best;
+    if (main !== this.hud.main) {
+      this.hud.main = main;
+      this.els.main.textContent = main;
     }
-    const score = g.totalScore;
-    if (score !== this.hud.score) {
-      this.hud.score = score;
-      this.els.score.textContent = this.i18n.num(score);
+    if (sub !== this.hud.sub) {
+      this.hud.sub = sub;
+      this.els.sub.textContent = sub;
+    }
+    if (pill !== this.hud.pill) {
+      this.hud.pill = pill;
+      this.els.pill.textContent = pill;
     }
     const f = g.flow;
     const flowKey = f.toFixed(2);
@@ -481,7 +592,7 @@ export class App {
     }
     if (g.flowLevel !== this.hud.level) {
       this.hud.level = g.flowLevel;
-      this.els.flowLabel.textContent = g.flowLevel > 0 ? `${this.i18n.t('flow')} ×${g.multiplier}` : '';
+      this.els.flowLabel.textContent = g.flowLevel > 0 ? `${t.t('flow')} ×${g.multiplier}` : '';
     }
     // tutorial hint
     const hint = g.activeHint && g.activeHint.kind !== 'go' ? g.activeHint : null;
@@ -501,6 +612,7 @@ export class App {
   }
 
   private showOver(): void {
+    if (this.currentLevel) return this.showLevelResult(this.currentLevel);
     this.overShown = true;
     const g = this.game;
     const st = g.stats;
@@ -538,29 +650,139 @@ export class App {
     if (record) this.haptics.play('success');
   }
 
+  /** Level results: stars (finish / all bonuses / par time), time, bonuses, or how far you got. */
+  private showLevelResult(L: LevelDef): void {
+    this.overShown = true;
+    const g = this.game;
+    const st = g.stats;
+    const sv = this.save;
+    const t = this.i18n;
+    const done = st.cause === 'finish';
+    const prev = sv.levels[L.id] ?? { best: 0, bonusMask: 0 };
+    const before = starsOf(L, prev);
+    let newBest = false;
+    if (done) {
+      newBest = prev.best <= 0 || st.time < prev.best;
+      sv.levels[L.id] = { best: newBest ? st.time : prev.best, bonusMask: prev.bonusMask | st.bonusMask };
+    }
+    sv.runs++;
+    sv.totalShards += st.shards;
+    writeSave(sv);
+    const after = starsOf(L, sv.levels[L.id]);
+    const district = DISTRICTS[L.district];
+    const dName = t.lang === 'ru' ? district.ru : district.en;
+    this.els.hud.classList.add('hidden');
+    this.screen = 'over';
+    const next = nextLevel(L);
+    if (done) {
+      const star = (bit: number, label: string, i: number): string => {
+        const on = (after & bit) !== 0;
+        const fresh = on && (before & bit) === 0;
+        return `<div class="star ${on ? 'on' : ''} ${fresh ? 'fresh' : ''}" style="--d:${0.25 + i * 0.22}s"><i></i><span>${label}</span></div>`;
+      };
+      const allMask = sv.levels[L.id].bonusMask;
+      const gems = Array.from({ length: BONUSES_PER_LEVEL }, (_, i) => `<i class="gem ${st.bonusMask & (1 << i) ? 'run' : allMask & (1 << i) ? 'had' : ''}"></i>`).join('');
+      this.els.screen.innerHTML = `
+        <div class="panel result fade-in">
+          <div class="kicker">${dName} · ${t.t('levelN', { n: L.number })}</div>
+          <h3 class="result-title">${t.t('levelDone')}</h3>
+          <div class="big time">${t.time(st.time)}</div>
+          ${newBest && prev.best > 0 ? `<div class="badge">${t.t('newBest')}</div>` : ''}
+          <div class="stars">
+            ${star(STAR_FINISH, t.t('starFinish'), 0)}
+            ${star(STAR_BONUSES, t.t('starBonuses'), 1)}
+            ${star(STAR_TIME, t.t('starTime', { t: t.time(L.par) }), 2)}
+          </div>
+          <div class="gems"><span>${t.t('bonuses')}</span>${gems}<b>${st.bonuses} / ${BONUSES_PER_LEVEL}</b></div>
+          <div class="row">
+            ${next ? `<button class="btn primary" data-action="next">${t.t('next')}</button>` : ''}
+            <button class="btn ${next ? '' : 'primary'}" data-action="retry">${t.t('retry')}</button>
+            <button class="btn ghost" data-action="levels">${t.t('levels')}</button>
+          </div>
+        </div>`;
+      this.haptics.play('success');
+    } else {
+      const pct = Math.round(g.progress * 100);
+      this.els.screen.innerHTML = `
+        <div class="panel result fade-in">
+          <div class="kicker">${dName} · ${t.t('levelN', { n: L.number })}</div>
+          <h3 class="result-title">${st.cause === 'caught' ? t.t('caught') : t.t('fell')}</h3>
+          <div class="big">${pct}<small>%</small></div>
+          <div class="meter"><i style="width:${pct}%"></i></div>
+          <div class="gems"><span>${t.t('bonuses')}</span><b>${st.bonuses} / ${BONUSES_PER_LEVEL}</b></div>
+          <div class="row">
+            <button class="btn primary" data-action="retry">${t.t('retry')}</button>
+            <button class="btn ghost" data-action="levels">${t.t('levels')}</button>
+          </div>
+        </div>`;
+    }
+  }
+
   // ───────────────────────────── templates ─────────────────────────────
 
   private menuHtml(): string {
     const t = this.i18n;
     const sv = this.save;
     const desktop = !matchMedia('(pointer: coarse)').matches;
+    const stars = LEVELS.reduce((n, l) => n + starCount(starsOf(l, sv.levels[l.id])), 0);
     return `
       <div class="menu">
         <div class="title">MOMENTUM</div>
         <div class="tagline">${t.t('tagline')}</div>
         <button class="btn primary" data-action="play">${t.t('play')}</button>
         <div class="row">
-          <button class="btn" data-action="tutorial">${t.t('tutorial')}</button>
+          <button class="btn" data-action="endless">${t.t('endless')}</button>
           <button class="btn" data-action="style">${t.t('style')}</button>
           <button class="btn" data-action="settings">${t.t('settings')}</button>
         </div>
       </div>
       <div class="menu-foot">
         <div class="meta">
+          <div>${t.t('levels')}<b>★ ${stars} / ${LEVELS.length * 3}</b></div>
           <div>${t.t('best')}<b>${sv.bestDistance > 0 ? `${t.num(sv.bestDistance)} ${t.t('m')}` : '—'}</b></div>
           <div>${t.t('shards')}<b>${t.num(sv.totalShards)}</b></div>
         </div>
         <div class="keys">${desktop ? t.t('keys') : t.t('controls')}</div>
+      </div>`;
+  }
+
+  private levelsHtml(): string {
+    const t = this.i18n;
+    const sv = this.save;
+    const total = LEVELS.reduce((n, l) => n + starCount(starsOf(l, sv.levels[l.id])), 0);
+    const tabs = DISTRICTS.map((d, i) => {
+      const first = LEVELS[i * LEVELS_PER_DISTRICT];
+      const open = isUnlocked(first, sv.levels);
+      const got = LEVELS.slice(i * LEVELS_PER_DISTRICT, (i + 1) * LEVELS_PER_DISTRICT).reduce((n, l) => n + starCount(starsOf(l, sv.levels[l.id])), 0);
+      return `<button class="tab ph${d.phase} ${i === this.levelTab ? 'on' : ''} ${open ? '' : 'locked'}" data-action="district" data-value="${i}">
+        <b>${t.lang === 'ru' ? d.ru : d.en}</b><small>${open ? `★ ${got} / ${LEVELS_PER_DISTRICT * 3}` : t.t('locked')}</small>
+      </button>`;
+    }).join('');
+    const d = this.levelTab;
+    const cards = LEVELS.slice(d * LEVELS_PER_DISTRICT, (d + 1) * LEVELS_PER_DISTRICT)
+      .map((l) => {
+        const open = isUnlocked(l, sv.levels);
+        const p = sv.levels[l.id];
+        const st = starsOf(l, p);
+        const stars = [STAR_FINISH, STAR_BONUSES, STAR_TIME].map((b) => `<i class="${st & b ? 'on' : ''}"></i>`).join('');
+        const sub = !open ? '' : p && p.best > 0 ? t.time(p.best) : t.t('parTime', { t: t.time(l.par) });
+        return `<button class="lvl ${open ? '' : 'locked'} ${st ? 'done' : ''}" data-action="level" data-value="${l.id}" ${open ? '' : 'disabled'}>
+          <span class="num">${open ? l.number : ''}</span>
+          <span class="mini-stars">${stars}</span>
+          <small>${sub}</small>
+        </button>`;
+      })
+      .join('');
+    const first = LEVELS[d * LEVELS_PER_DISTRICT];
+    const lockNote = isUnlocked(first, sv.levels)
+      ? ''
+      : `<div class="keys">${t.t('unlockDistrict', { d: t.lang === 'ru' ? DISTRICTS[d - 1].ru : DISTRICTS[d - 1].en })}</div>`;
+    return `
+      <div class="panel wide levels">
+        <div class="panel-head"><h2>${t.t('levels')} <span class="total">★ ${t.t('starsTotal', { n: total, m: LEVELS.length * 3 })}</span></h2><button class="btn small" data-action="menu">${t.t('back')}</button></div>
+        <div class="tabs">${tabs}</div>
+        <div class="lvl-grid">${cards}</div>
+        ${lockNote}
       </div>`;
   }
 

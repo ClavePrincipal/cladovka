@@ -6,9 +6,16 @@ import { Particles } from './particles';
 import { Player, type Action, type PlayerEvent, type TrickKind } from './player';
 import { PERFECT_BONUS, STARTER_TRICKS, TRICKS, TRICK_BY_ID, type Grade, type TrickId, type ZoneKind } from './tricks';
 import { TARGET_RUN_SPEED, TUNING } from './tuning';
-import { World, type Hint } from './world';
+import { BONUSES_PER_LEVEL, type LevelDef } from './levels';
+import { World, type Bonus, type Hint } from './world';
 
 const T = TUNING;
+
+const popcount = (m: number): number => {
+  let n = 0;
+  for (let i = 0; i < BONUSES_PER_LEVEL; i++) if (m & (1 << i)) n++;
+  return n;
+};
 
 export type GameMode = 'menu' | 'intro' | 'play' | 'over';
 
@@ -44,6 +51,8 @@ export type FxEvent =
   | { type: 'flowUp'; level: number }
   | { type: 'flowBreak' }
   | { type: 'caught' }
+  | { type: 'bonus'; idx: number; count: number }
+  | { type: 'finish' }
   | { type: 'start' }
   | { type: 'birds' }
   | { type: 'hintDone' }
@@ -70,13 +79,18 @@ export interface RunStats {
   moves: number;
   stumbles: number;
   maxFlow: number;
-  cause: 'fall' | 'caught' | null;
+  cause: 'fall' | 'caught' | 'finish' | null;
   time: number;
+  /** level mode: bonuses collected this run (bit i = bonus i) */
+  bonusMask: number;
+  bonuses: number;
 }
 
 export interface GameOptions {
   seed?: number;
   tutorial?: boolean;
+  /** story mode level (fixed seed, finish line, five bonuses) */
+  level?: LevelDef | null;
 }
 
 /** Headless game simulation (no DOM): rendering, audio and UI only observe it. */
@@ -105,6 +119,7 @@ export class Game {
   private lastGainT = 0;
   stats: RunStats = Game.emptyStats();
   tutorial = false;
+  level: LevelDef | null = null;
   activeHint: Hint | null = null;
   hintSlow = false;
   goBanner = 0;
@@ -120,7 +135,7 @@ export class Game {
   ry = 0;
 
   static emptyStats(): RunStats {
-    return { distance: 0, score: 0, shards: 0, tricks: 0, specials: 0, perfects: 0, bestChain: 0, moves: 0, stumbles: 0, maxFlow: 0, cause: null, time: 0 };
+    return { distance: 0, score: 0, shards: 0, tricks: 0, specials: 0, perfects: 0, bestChain: 0, moves: 0, stumbles: 0, maxFlow: 0, cause: null, time: 0, bonusMask: 0, bonuses: 0 };
   }
 
   get flowLevel(): number {
@@ -133,13 +148,14 @@ export class Game {
 
   /** Build a fresh course with the runner standing at its start (menu / attract state). */
   setup(opts: GameOptions = {}): void {
-    const seed = opts.seed ?? (Math.random() * 1e9) | 0;
+    this.level = opts.tutorial ? null : (opts.level ?? null);
+    const seed = this.level ? this.level.seed : (opts.seed ?? (Math.random() * 1e9) | 0);
     this.tutorial = !!opts.tutorial;
     this.world.reset();
     this.particles.clear();
     this.popups.length = 0;
     this.fx.length = 0;
-    this.gen = new Generator(this.world, seed, this.tutorial);
+    this.gen = new Generator(this.world, seed, this.tutorial, this.level);
     this.gen.begin();
     this.player.reset(0, this.world.buildingAt(0)!.top);
     this.startX = 0;
@@ -158,6 +174,7 @@ export class Game {
     this.specialSlow = 0;
     this.gen.ensure(80, 0);
     this.guard.reset(this.player.x, this.player.y);
+    this.guard.speedScale = this.level ? this.level.guard : 1;
     this.camera.focus = 1;
     this.camera.snap(this.player, this.world);
     this.rx = this.player.x;
@@ -249,9 +266,13 @@ export class Game {
         this.distance = Math.max(this.distance, p.x - this.startX);
         this.stats.time += dt;
         this.collectShards();
+        this.collectBonuses();
         this.updateFlow(dt);
         this.updateHints();
-        if (this.guard.caught && p.alive) {
+        const fin = this.world.finishX;
+        if (fin !== null && p.x >= fin && p.alive) {
+          this.finishRun();
+        } else if (this.guard.caught && p.alive) {
           p.state = 'caught';
           p.stateT = 0;
           p.special = null;
@@ -281,6 +302,60 @@ export class Game {
 
     if (this.mode === 'play' && p.state === 'run' && this.flowLevel >= 2 && Math.random() < dt * 30) {
       this.particles.spawn('spark', p.x - 0.3, p.y + 0.9 + (Math.random() - 0.5) * 0.8, -3 - Math.random() * 3, 0, 0.25, 0.04, 0, 1);
+    }
+  }
+
+  /** Level complete: the runner crosses the line and keeps running out in slow motion. */
+  private finishRun(): void {
+    if (this.mode !== 'play') return;
+    this.mode = 'over';
+    this.modeT = 0;
+    this.overDelay = 1.6;
+    this.stats.cause = 'finish';
+    this.stats.distance = Math.floor(this.distance);
+    this.stats.score = this.totalScore;
+    this.player.special = null;
+    this.camera.punch = 0.6;
+    this.fx.push({ type: 'finish' });
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = 3 + Math.random() * 5;
+      this.particles.spawn('shard', this.player.x, this.player.y + 1.2, Math.cos(a) * v, Math.sin(a) * v + 3, 0.9, 0.09, -6, 4);
+    }
+  }
+
+  /** Progress to the finish line, 0..1 (level mode). */
+  get progress(): number {
+    return this.level ? clamp(this.distance / this.level.length, 0, 1) : 0;
+  }
+
+  private takeBonus(b: Bonus): void {
+    b.taken = true;
+    b.t = 0;
+    this.stats.bonusMask |= 1 << b.idx;
+    this.stats.bonuses = popcount(this.stats.bonusMask);
+    this.score += 250 * this.multiplier;
+    this.flow = Math.min(T.flow.max, this.flow + 0.25);
+    this.fx.push({ type: 'bonus', idx: b.idx, count: this.stats.bonuses });
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      this.particles.spawn('shard', b.x, b.y, Math.cos(a) * 4, Math.sin(a) * 4, 0.55, 0.1, 0, 4);
+    }
+  }
+
+  private collectBonuses(): void {
+    const p = this.player;
+    const cx = p.x;
+    const cy = p.y + (p.isLow() ? 0.45 : 0.95);
+    for (const b of this.world.bonuses) {
+      if (b.taken) {
+        b.t += T.step;
+        continue;
+      }
+      if (b.kind === 'trick') continue;
+      const dx = b.x - cx;
+      const dy = b.y - cy;
+      if (dx * dx + dy * dy < 0.9 * 0.9) this.takeBonus(b);
     }
   }
 
@@ -406,6 +481,9 @@ export class Game {
         this.specialSlow = 0.3;
         this.camera.punch = -0.4;
         this.trickCard = { id: e.id, grade: e.grade, points: 0, t: 0, done: false };
+        if (e.grade === 'perfect') {
+          for (const b of this.world.bonuses) if (!b.taken && b.zone && b.zone.state === 'hit') this.takeBonus(b);
+        }
         // the name card speaks for this moment: drop the ordinary label of the move it replaced
         for (let i = this.popups.length - 1; i >= 0; i--) if (this.popups[i].t < 0.05) this.popups.splice(i, 1);
         P.sparks(p.x + 0.4, p.y + 1.2, e.grade === 'perfect' ? 16 : 9, 5);
