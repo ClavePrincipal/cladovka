@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-single/
+*.log
+.DS_Store
+# native build outputs
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/

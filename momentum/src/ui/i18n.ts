@@ -1,0 +1,193 @@
+import type { PopupKey } from '../game/game';
+import type { HintKind } from '../game/world';
+
+export type Lang = 'ru' | 'en';
+
+const ru = {
+  tagline: 'паркур над городом',
+  play: 'Бежать',
+  tutorial: 'Обучение',
+  settings: 'Настройки',
+  style: 'Стиль',
+  best: 'Рекорд',
+  shards: 'Осколки',
+  pause: 'Пауза',
+  resume: 'Продолжить',
+  restart: 'Заново',
+  menu: 'Меню',
+  back: 'Назад',
+  retry: 'Ещё раз',
+  caught: 'Дрон догнал',
+  fell: 'Сорвался',
+  distance: 'Дистанция',
+  score: 'Очки',
+  tricks: 'Трюки',
+  bestChain: 'Лучшая серия',
+  newRecord: 'Новый рекорд',
+  sound: 'Звуки',
+  music: 'Музыка',
+  haptics: 'Вибрация',
+  quality: 'Графика',
+  qualityHigh: 'Высокая',
+  qualityLow: 'Экономная',
+  language: 'Язык',
+  sensitivity: 'Чувствительность свайпа',
+  sensLow: 'Низкая',
+  sensNormal: 'Обычная',
+  sensHigh: 'Высокая',
+  reduceMotion: 'Меньше тряски',
+  on: 'Вкл',
+  off: 'Выкл',
+  replayTutorial: 'Пройти заново',
+  rotate: 'Поверните устройство горизонтально',
+  controls: 'Свайпы: ↑ прыжок · ↓ подкат · в воздухе ↑ → ← — трюки',
+  keys: 'Клавиши: ↑/W/Пробел · ↓/S · →/D · ←/A · Esc — пауза',
+  flow: 'Поток',
+  unlockAt: 'Собери {n} осколков',
+  selected: 'Выбран',
+  collected: 'Всего собрано: {n}',
+  phase0: 'Рассвет',
+  phase1: 'День',
+  phase2: 'Закат',
+  phase3: 'Ночь',
+  go: 'Дрон на хвосте — беги!',
+  recordToast: 'Новый рекорд!',
+  m: 'м',
+};
+
+type Dict = typeof ru;
+
+const en: Dict = {
+  tagline: 'rooftop parkour',
+  play: 'Run',
+  tutorial: 'Tutorial',
+  settings: 'Settings',
+  style: 'Style',
+  best: 'Best',
+  shards: 'Shards',
+  pause: 'Paused',
+  resume: 'Resume',
+  restart: 'Restart',
+  menu: 'Menu',
+  back: 'Back',
+  retry: 'Run again',
+  caught: 'The drone got you',
+  fell: 'You fell',
+  distance: 'Distance',
+  score: 'Score',
+  tricks: 'Tricks',
+  bestChain: 'Best chain',
+  newRecord: 'New record',
+  sound: 'Sound',
+  music: 'Music',
+  haptics: 'Haptics',
+  quality: 'Graphics',
+  qualityHigh: 'High',
+  qualityLow: 'Battery saver',
+  language: 'Language',
+  sensitivity: 'Swipe sensitivity',
+  sensLow: 'Low',
+  sensNormal: 'Normal',
+  sensHigh: 'High',
+  reduceMotion: 'Reduce shake',
+  on: 'On',
+  off: 'Off',
+  replayTutorial: 'Play again',
+  rotate: 'Rotate your device to landscape',
+  controls: 'Swipe: ↑ jump · ↓ slide · in the air ↑ → ← for tricks',
+  keys: 'Keys: ↑/W/Space · ↓/S · →/D · ←/A · Esc to pause',
+  flow: 'Flow',
+  unlockAt: 'Collect {n} shards',
+  selected: 'Selected',
+  collected: 'Collected in total: {n}',
+  phase0: 'Dawn',
+  phase1: 'Day',
+  phase2: 'Dusk',
+  phase3: 'Night',
+  go: 'Drone on your tail — run!',
+  recordToast: 'New record!',
+  m: 'm',
+};
+
+const HINTS: Record<Lang, Record<HintKind, [string, string]>> = {
+  ru: {
+    jump: ['↑', 'Свайп вверх — прыжок'],
+    vault: ['↑', 'Свайп вверх у препятствия — перемахнуть'],
+    slide: ['↓', 'Свайп вниз — подкат'],
+    climb: ['↑', 'Свайп вверх у стены — взобраться'],
+    trick: ['↑ →', 'Прыгни, а в воздухе свайп вверх или вправо — сальто'],
+    roll: ['↓', 'Свайп вниз перед приземлением — перекат'],
+    go: ['', 'Дрон на хвосте — беги!'],
+  },
+  en: {
+    jump: ['↑', 'Swipe up to jump'],
+    vault: ['↑', 'Swipe up near an obstacle to vault it'],
+    slide: ['↓', 'Swipe down to slide'],
+    climb: ['↑', 'Swipe up at a wall to climb it'],
+    trick: ['↑ →', 'Jump, then swipe up or right in the air to flip'],
+    roll: ['↓', 'Swipe down before landing to roll'],
+    go: ['', 'Drone on your tail — run!'],
+  },
+};
+
+const POPUPS: Record<Lang, Record<PopupKey, string>> = {
+  ru: {
+    edge: 'С края',
+    vault: 'Перемах',
+    perfect: 'Идеально',
+    slide: 'Подкат',
+    climb: 'Подъём',
+    ledge: 'Зацеп',
+    mantle: 'Выход',
+    roll: 'Перекат',
+    backflip: 'Сальто назад',
+    frontflip: 'Сальто вперёд',
+    twist: 'Винт',
+    sketchy: 'На грани',
+    flow: 'Поток',
+    stumble: 'Сбился',
+    hardland: 'Жёстко',
+    trickFail: 'Не докрутил',
+  },
+  en: {
+    edge: 'Edge',
+    vault: 'Vault',
+    perfect: 'Perfect',
+    slide: 'Slide',
+    climb: 'Climb',
+    ledge: 'Cat leap',
+    mantle: 'Step up',
+    roll: 'Roll',
+    backflip: 'Backflip',
+    frontflip: 'Front flip',
+    twist: 'Twist',
+    sketchy: 'Sketchy',
+    flow: 'Flow',
+    stumble: 'Stumble',
+    hardland: 'Hard landing',
+    trickFail: 'Under-rotated',
+  },
+};
+
+export function detectLang(): Lang {
+  const l = (navigator.language || 'en').toLowerCase();
+  return /^(ru|uk|be|kk|ky|uz|tg|hy|az)/.test(l) ? 'ru' : 'en';
+}
+
+export class I18n {
+  constructor(public lang: Lang) {}
+  t(key: keyof Dict, vars?: Record<string, string | number>): string {
+    let s = (this.lang === 'ru' ? ru : en)[key];
+    if (vars) for (const k in vars) s = s.replace(`{${k}}`, String(vars[k]));
+    return s;
+  }
+  hint(kind: HintKind): [string, string] {
+    return HINTS[this.lang][kind];
+  }
+  popup(key: PopupKey): string {
+    return POPUPS[this.lang][key].toUpperCase();
+  }
+  num(n: number): string {
+    return Math.floor(n).toLocaleString(this.lang === 'ru' ? 'ru-RU' : 'en-US');
+  }
+}
