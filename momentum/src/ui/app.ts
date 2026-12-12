@@ -3,6 +3,26 @@ import { css, type RGB } from '../core/math';
 import { loadSave, writeSave, type SaveData } from '../core/storage';
 import { Game, type FxEvent } from '../game/game';
 import { HapticsOut, exitApp, initNative, type HapticKind } from '../platform/native';
+import { createStore, type AdPlacement, type Ads, type Store } from '../platform/store';
+import {
+  OUTFIT_SHOP,
+  PRODUCTS,
+  PRODUCT_BY_ID,
+  buyWithShards,
+  earnings,
+  endlessBonus,
+  grantProduct,
+  isSupporter,
+  levelBonus,
+  owns,
+  shardPrice,
+  type Earnings,
+  type ProductId,
+  type ShopItem,
+} from '../game/shop';
+import { TRICKS, TRICK_BY_ID } from '../game/tricks';
+import { OUTFITS, type OutfitId } from '../render/looks';
+import { Preview } from '../render/preview';
 import { phaseIndex } from '../render/palette';
 import {
   BONUSES_PER_LEVEL,
@@ -25,7 +45,9 @@ import { I18n, detectLang } from './i18n';
 import { Input, type InputAction } from './input';
 import { SCARVES } from './scarves';
 
-type Screen = 'menu' | 'play' | 'pause' | 'over' | 'settings' | 'style' | 'levels';
+type Screen = 'menu' | 'play' | 'pause' | 'over' | 'revive' | 'settings' | 'shop' | 'levels';
+type ShopTab = 'tricks' | 'outfits' | 'scarves' | 'packs';
+const SHOP_TABS: ShopTab[] = ['tricks', 'outfits', 'scarves', 'packs'];
 
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -81,7 +103,18 @@ export class App {
   private portrait = false;
   private lastTime = 0;
   private overShown = false;
-  private shardsBefore = 0;
+  private store: Store;
+  private ads: Ads;
+  private preview: Preview | null = null;
+  private shopTab: ShopTab = 'tricks';
+  private shopSel: Record<ShopTab, string> = { tricks: 'corkscrew', outfits: 'street', scarves: '0', packs: 'starter' };
+  /** shards credited for the run on screen, and whether the ad doubling was used */
+  private earned: Earnings | null = null;
+  private doubled = false;
+  /** guards async flows (ads, purchases) against the screen having moved on */
+  private busy = false;
+  private modal: ((ok: boolean) => void) | null = null;
+  private reviveTimer = 0;
   private get accent(): RGB {
     return (SCARVES[this.save.scarf] ?? SCARVES[0]).rgb;
   }
@@ -95,6 +128,11 @@ export class App {
     this.i18n = new I18n(this.save.settings.lang ?? detectLang());
     document.documentElement.lang = this.i18n.lang;
     this.renderer = new Renderer(this.canvas);
+    ({ store: this.store, ads: this.ads } = createStore({
+      confirmPurchase: (id) => this.confirmSheet(id),
+      showAd: (p) => this.demoAd(p),
+    }));
+    this.syncOwned();
     this.input = new Input(this.canvas, (a) => this.onInput(a), (k) => this.onKey(k));
     this.applySettings();
 
@@ -147,11 +185,13 @@ export class App {
       card: this.cardLabels,
       finish: this.i18n.t('finish'),
       accent,
+      outfit: OUTFITS[this.save.outfit],
       startPhase: this.startPhase,
       high: this.save.settings.quality === 'high',
       reduceMotion: this.save.settings.reduceMotion,
     });
     this.syncColors(accent);
+    if (this.screen === 'shop' && this.preview) this.drawPreview(dt);
     this.audio.update(g, dt, this.screen === 'play' && !frozen);
 
     if (this.screen === 'play') {
@@ -207,13 +247,16 @@ export class App {
       if (this.screen === 'play') this.pause();
       else this.back();
     } else if (k === 'confirm') {
-      if (this.screen === 'menu') this.action('play');
+      if (this.modal) this.action('modalYes');
+      else if (this.screen === 'revive') this.action('revive');
+      else if (this.screen === 'menu') this.action('play');
       else if (this.screen === 'over') this.action(this.game.stats.cause === 'finish' && this.currentLevel && nextLevel(this.currentLevel) ? 'next' : 'retry');
       else if (this.screen === 'pause') this.resume();
     }
   }
 
   private back(): void {
+    if (this.modal) return this.action('modalNo');
     switch (this.screen) {
       case 'play':
         this.pause();
@@ -222,8 +265,11 @@ export class App {
         this.resume();
         break;
       case 'settings':
-      case 'style':
+      case 'shop':
         this.go(this.returnTo);
+        break;
+      case 'revive':
+        this.action('decline');
         break;
       case 'levels':
         this.toMenu();
@@ -284,9 +330,34 @@ export class App {
       case 'settings':
         this.returnTo = this.screen === 'pause' ? 'pause' : 'menu';
         return this.go('settings');
-      case 'style':
+      case 'shop':
         this.returnTo = 'menu';
-        return this.go('style');
+        if (value && SHOP_TABS.includes(value as ShopTab)) this.shopTab = value as ShopTab;
+        return this.go('shop');
+      case 'shopTab':
+        if (SHOP_TABS.includes(value as ShopTab)) this.shopTab = value as ShopTab;
+        return this.updateShop();
+      case 'shopSel':
+        this.shopSel[this.shopTab] = value ?? '';
+        return this.updateShop();
+      case 'shopAct':
+        return this.shopAct();
+      case 'restore':
+        return void this.restore();
+      case 'modalYes':
+      case 'modalNo': {
+        const m = this.modal;
+        this.modal = null;
+        document.querySelector('.modal')?.remove();
+        m?.(name === 'modalYes');
+        return;
+      }
+      case 'revive':
+        return void this.acceptRevive();
+      case 'decline':
+        return this.declineRevive();
+      case 'double':
+        return void this.doubleShards();
       case 'back':
         return this.go(this.returnTo);
       case 'set': {
@@ -306,16 +377,6 @@ export class App {
         this.applySettings();
         this.resize();
         return this.go('settings');
-      }
-      case 'scarf': {
-        const i = Number(value);
-        const sc = SCARVES[i];
-        if (sc && this.save.totalShards >= sc.unlock) {
-          this.save.scarf = i;
-          writeSave(this.save);
-          this.haptics.play('light');
-        }
-        return this.go('style');
       }
       case 'replay':
         return this.play(true);
@@ -353,15 +414,21 @@ export class App {
       case 'settings':
         ui.innerHTML = this.settingsHtml();
         break;
-      case 'style':
-        ui.innerHTML = this.styleHtml();
+      case 'shop':
+        ui.innerHTML = this.shopHtml();
+        this.preview = new Preview(ui.querySelector<HTMLCanvasElement>('#preview')!);
+        this.updateShop();
+        break;
+      case 'revive':
+        ui.innerHTML = this.reviveHtml();
         break;
       case 'levels':
         ui.innerHTML = this.levelsHtml();
         break;
     }
     const first = ui.firstElementChild as HTMLElement | null;
-    if (first && screen !== 'settings' && screen !== 'style' && screen !== 'levels') {
+    if (screen !== 'shop') this.preview = null;
+    if (first && screen !== 'settings' && screen !== 'shop' && screen !== 'levels') {
       first.classList.remove('fade-in');
       void first.offsetWidth;
       first.classList.add('fade-in');
@@ -418,7 +485,8 @@ export class App {
     this.recordToastShown = this.save.bestDistance <= 0;
     this.lastPhase = phaseIndex(0, this.startPhase);
     this.hud = { main: '', sub: '', pill: '', prog: -1, flow: '', level: -1, mode: '' };
-    this.shardsBefore = this.save.totalShards;
+    this.earned = null;
+    this.doubled = false;
     this.game.start();
     this.go('play');
   }
@@ -492,6 +560,11 @@ export class App {
       case 'finish':
         h('success');
         this.renderer.doFlash([255, 255, 255], 0.35);
+        break;
+      case 'revive':
+        h('success');
+        this.renderer.doFlash(this.accent, 0.3);
+        this.renderer.resetCosmetics();
         break;
       case 'flowUp':
         h('success');
@@ -612,8 +685,110 @@ export class App {
   }
 
   private showOver(): void {
-    if (this.currentLevel) return this.showLevelResult(this.currentLevel);
     this.overShown = true;
+    if (this.game.canRevive) return this.showRevive();
+    this.showResults();
+  }
+
+  // ───────────────────────────── second chance ─────────────────────────────
+
+  private showRevive(): void {
+    this.go('revive');
+    const token = ++this.reviveTimer;
+    // the offer declines itself after a few seconds; nobody has to tap "no"
+    setTimeout(() => {
+      if (token === this.reviveTimer && this.screen === 'revive' && !this.busy && !this.modal) this.declineRevive();
+    }, 6500);
+  }
+
+  private async acceptRevive(): Promise<void> {
+    if (this.screen !== 'revive' || this.busy) return;
+    this.reviveTimer++;
+    let ok = isSupporter(this.save);
+    if (!ok) {
+      this.busy = true;
+      ok = await this.ads.rewarded('revive');
+      this.busy = false;
+    }
+    if (this.screen !== 'revive') return;
+    if (!ok) return this.showRevive();
+    if (!this.game.revive()) return this.showResults();
+    this.overShown = false;
+    this.lastTime = 0;
+    this.go('play');
+  }
+
+  private declineRevive(): void {
+    if (this.screen !== 'revive' || this.busy) return;
+    this.reviveTimer++;
+    this.showResults();
+  }
+
+  private reviveHtml(): string {
+    const t = this.i18n;
+    const free = isSupporter(this.save);
+    const st = this.game.stats;
+    const L = this.currentLevel;
+    const where = L ? `${Math.round(this.game.progress * 100)}%` : `${t.num(this.game.distance)} ${t.t('m')}`;
+    return `
+      <div class="panel center revive">
+        <div class="kicker">${st.cause === 'caught' ? t.t('caught') : t.t('fell')} · ${where}</div>
+        <h3 class="result-title">${t.t('secondChance')}</h3>
+        <div class="ring"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21"/></svg><span>↻</span></div>
+        <p class="note">${t.t('reviveNote')}</p>
+        <div class="row">
+          <button class="btn primary" data-action="revive">${free ? t.t('reviveFree') : t.t('reviveAd')}</button>
+          <button class="btn ghost" data-action="decline">${t.t('noThanks')}</button>
+        </div>
+        ${free ? `<div class="keys">${t.t('supporterPerk')}</div>` : ''}
+      </div>`;
+  }
+
+  // ───────────────────────────── results ─────────────────────────────
+
+  /** Credit the run's shards: pickups plus the reward, doubled for supporters. */
+  private credit(bonus: number): Earnings {
+    const e = earnings(this.game.stats.shards, bonus, isSupporter(this.save) ? 2 : 1);
+    this.save.shards += e.total;
+    this.save.totalShards += e.total;
+    this.earned = e;
+    this.doubled = false;
+    return e;
+  }
+
+  private earnHtml(e: Earnings): string {
+    const t = this.i18n;
+    const parts = [`${t.t('pickups')} ${e.pickups}`];
+    if (e.bonus) parts.push(`${t.t('reward')} ${t.num(e.bonus)}`);
+    if (e.mult > 1) parts.push(t.t('supporterX2'));
+    if (this.doubled) parts.push(t.t('doubled'));
+    const canDouble = !this.doubled && !isSupporter(this.save) && e.total > 0;
+    return `<div class="earn" id="earn">
+      <i class="dia"></i><b>+${t.num(e.total * (this.doubled ? 2 : 1))}</b><small>${parts.join(' · ')}</small>
+      ${canDouble ? `<button class="btn small ad" data-action="double">${t.t('doubleAd')}</button>` : ''}
+    </div>`;
+  }
+
+  private async doubleShards(): Promise<void> {
+    const e = this.earned;
+    if (!e || this.doubled || this.busy || this.screen !== 'over') return;
+    this.busy = true;
+    const ok = await this.ads.rewarded('double');
+    this.busy = false;
+    if (!ok || this.screen !== 'over' || this.earned !== e || this.doubled) return;
+    this.doubled = true;
+    this.save.shards += e.total;
+    this.save.totalShards += e.total;
+    writeSave(this.save);
+    const el = document.getElementById('earn');
+    if (el) el.outerHTML = this.earnHtml(e);
+    this.audio.event({ type: 'purchase' });
+    this.haptics.play('success');
+  }
+
+  private showResults(): void {
+    this.overShown = true;
+    if (this.currentLevel) return this.showLevelResult(this.currentLevel);
     const g = this.game;
     const st = g.stats;
     const sv = this.save;
@@ -621,13 +796,9 @@ export class App {
     sv.runs++;
     sv.bestDistance = Math.max(sv.bestDistance, st.distance);
     sv.bestScore = Math.max(sv.bestScore, st.score);
-    sv.totalShards += st.shards;
+    const earned = this.credit(endlessBonus(st.distance));
     writeSave(sv);
-    const unlocked = SCARVES.filter((s) => s.unlock > this.shardsBefore && s.unlock <= sv.totalShards);
     const t = this.i18n;
-    const unlockHtml = unlocked
-      .map((s) => `<div class="unlock"><span class="swatch" style="background:${s.color}"></span>${t.lang === 'ru' ? 'Новый шарф' : 'New scarf'}: <b>${t.lang === 'ru' ? s.ru : s.en}</b></div>`)
-      .join('');
     this.els.hud.classList.add('hidden');
     this.screen = 'over';
     this.els.screen.innerHTML = `
@@ -639,9 +810,9 @@ export class App {
           <div>${t.t('score')}<b>${t.num(st.score)}</b></div>
           <div>${t.t('tricks')}<b>${st.tricks}</b></div>
           <div>${t.t('bestChain')}<b>${st.bestChain}</b></div>
-          <div>${t.t('shards')}<b>+${st.shards}</b></div>
+          <div>${t.t('best')}<b>${t.num(sv.bestDistance)}</b></div>
         </div>
-        ${unlockHtml}
+        ${this.earnHtml(earned)}
         <div class="row">
           <button class="btn primary" data-action="retry">${t.t('retry')}</button>
           <button class="btn" data-action="menu">${t.t('menu')}</button>
@@ -666,9 +837,9 @@ export class App {
       sv.levels[L.id] = { best: newBest ? st.time : prev.best, bonusMask: prev.bonusMask | st.bonusMask };
     }
     sv.runs++;
-    sv.totalShards += st.shards;
-    writeSave(sv);
     const after = starsOf(L, sv.levels[L.id]);
+    const earned = this.credit(levelBonus(done, starCount(after) - starCount(before)));
+    writeSave(sv);
     const district = DISTRICTS[L.district];
     const dName = t.lang === 'ru' ? district.ru : district.en;
     this.els.hud.classList.add('hidden');
@@ -694,6 +865,7 @@ export class App {
             ${star(STAR_TIME, t.t('starTime', { t: t.time(L.par) }), 2)}
           </div>
           <div class="gems"><span>${t.t('bonuses')}</span>${gems}<b>${st.bonuses} / ${BONUSES_PER_LEVEL}</b></div>
+          ${this.earnHtml(earned)}
           <div class="row">
             ${next ? `<button class="btn primary" data-action="next">${t.t('next')}</button>` : ''}
             <button class="btn ${next ? '' : 'primary'}" data-action="retry">${t.t('retry')}</button>
@@ -710,6 +882,7 @@ export class App {
           <div class="big">${pct}<small>%</small></div>
           <div class="meter"><i style="width:${pct}%"></i></div>
           <div class="gems"><span>${t.t('bonuses')}</span><b>${st.bonuses} / ${BONUSES_PER_LEVEL}</b></div>
+          ${this.earnHtml(earned)}
           <div class="row">
             <button class="btn primary" data-action="retry">${t.t('retry')}</button>
             <button class="btn ghost" data-action="levels">${t.t('levels')}</button>
@@ -732,7 +905,7 @@ export class App {
         <button class="btn primary" data-action="play">${t.t('play')}</button>
         <div class="row">
           <button class="btn" data-action="endless">${t.t('endless')}</button>
-          <button class="btn" data-action="style">${t.t('style')}</button>
+          <button class="btn" data-action="shop">${t.t('shop')}</button>
           <button class="btn" data-action="settings">${t.t('settings')}</button>
         </div>
       </div>
@@ -740,7 +913,7 @@ export class App {
         <div class="meta">
           <div>${t.t('levels')}<b>★ ${stars} / ${LEVELS.length * 3}</b></div>
           <div>${t.t('best')}<b>${sv.bestDistance > 0 ? `${t.num(sv.bestDistance)} ${t.t('m')}` : '—'}</b></div>
-          <div>${t.t('shards')}<b>${t.num(sv.totalShards)}</b></div>
+          <div>${t.t('wallet')}<b><i class="dia"></i>${t.num(sv.shards)}</b></div>
         </div>
         <div class="keys">${desktop ? t.t('keys') : t.t('controls')}</div>
       </div>`;
@@ -823,23 +996,302 @@ export class App {
       </div>`;
   }
 
-  private styleHtml(): string {
+  // ───────────────────────────── shop ─────────────────────────────
+
+  private syncOwned(): void {
+    this.game.ownedTricks = [...this.save.tricks];
+  }
+
+  private shopHtml(): string {
     const t = this.i18n;
-    const total = this.save.totalShards;
-    const items = SCARVES.map((s, i) => {
-      const locked = total < s.unlock;
-      const on = i === this.save.scarf;
-      const sub = locked ? t.t('unlockAt', { n: s.unlock }) : on ? t.t('selected') : '';
-      return `<button class="scarf ${on ? 'on' : ''} ${locked ? 'locked' : ''}" data-action="scarf" data-value="${i}">
-        <span class="swatch" style="background:${s.color}"></span>
-        <span>${t.lang === 'ru' ? s.ru : s.en}<small>${sub}</small></span>
-      </button>`;
-    }).join('');
     return `
-      <div class="panel wide">
-        <div class="panel-head"><h2>${t.t('style')}</h2><button class="btn small" data-action="back">${t.t('back')}</button></div>
-        <div class="scarves">${items}</div>
-        <div class="keys">${t.t('collected', { n: t.num(total) })}</div>
+      <div class="panel shop">
+        <div class="panel-head">
+          <h2>${t.t('shop')}</h2>
+          <div class="bal" id="shop-bal"></div>
+          <button class="btn small" data-action="back">${t.t('back')}</button>
+        </div>
+        <div class="shop-body">
+          <div class="shop-left">
+            <canvas id="preview"></canvas>
+            <div class="detail" id="shop-detail"></div>
+          </div>
+          <div class="shop-right">
+            <div class="shop-tabs" id="shop-tabs"></div>
+            <div class="shop-grid" id="shop-grid"></div>
+          </div>
+        </div>
       </div>`;
   }
+
+  private shopEntries(tab: ShopTab): ShopEntry[] {
+    const t = this.i18n;
+    switch (tab) {
+      case 'tricks':
+        return TRICKS.map((d) => ({
+          key: d.id,
+          item: { kind: 'trick', id: d.id },
+          name: t.trick(d.id),
+          sub: `${t.zone(d.zone)} · ${t.t(`tier${d.tier}` as 'tier1')}`,
+          tier: d.tier,
+        }));
+      case 'outfits':
+        return OUTFIT_SHOP.map((o) => {
+          const L = OUTFITS[o.id];
+          return {
+            key: o.id,
+            item: { kind: 'outfit', id: o.id },
+            name: t.outfit(o.id),
+            sub: o.product === 'supporter' ? t.t('inSupporter') : o.product ? t.t('iapOnly') : t.t('outfitNote'),
+            swatch: `linear-gradient(135deg, ${css(L.top)} 0 45%, ${css(L.stripe ?? L.topTrim)} 45% 55%, ${css(L.pants)} 55%)`,
+          };
+        });
+      case 'scarves':
+        return SCARVES.map((sc, i) => ({
+          key: String(i),
+          item: { kind: 'scarf', index: i },
+          name: t.lang === 'ru' ? sc.ru : sc.en,
+          sub: t.t('scarfNote'),
+          swatch: sc.color,
+        }));
+      case 'packs':
+        return PRODUCTS.map((p) => {
+          const [name, desc] = t.product(p.id);
+          return { key: p.id, item: { kind: 'product', id: p.id }, name, sub: desc, featured: p.id === 'supporter' };
+        });
+    }
+  }
+
+  /** Short state shown on a card / the action button for an entry. */
+  private entryState(e: ShopEntry): { tag: string; owned: boolean; worn: boolean } {
+    const t = this.i18n;
+    const sv = this.save;
+    const it = e.item;
+    const worn = (it.kind === 'outfit' && sv.outfit === it.id) || (it.kind === 'scarf' && sv.scarf === it.index);
+    if (owns(sv, it)) return { tag: worn ? t.t('equipped') : it.kind === 'trick' ? t.t('inRotation') : t.t('owned'), owned: true, worn };
+    if (it.kind === 'product') return { tag: this.store.price(it.id, t.lang), owned: false, worn: false };
+    const price = shardPrice(it);
+    if (price !== null) return { tag: `◆ ${t.num(price)}`, owned: false, worn: false };
+    const prod = it.kind === 'outfit' ? OUTFIT_SHOP.find((o) => o.id === it.id)?.product : undefined;
+    if (prod && prod !== 'supporter') return { tag: this.store.price(prod, t.lang), owned: false, worn: false };
+    return { tag: t.product('supporter')[0], owned: false, worn: false };
+  }
+
+  private selectedEntry(): ShopEntry {
+    const list = this.shopEntries(this.shopTab);
+    return list.find((e) => e.key === this.shopSel[this.shopTab]) ?? list[0];
+  }
+
+  private updateShop(): void {
+    if (this.screen !== 'shop') return;
+    const t = this.i18n;
+    const sv = this.save;
+    const root = this.els.screen;
+    const q = (id: string): HTMLElement => root.querySelector<HTMLElement>(`#${id}`)!;
+    q('shop-bal').innerHTML = `<i class="dia"></i>${t.num(sv.shards)}`;
+    const label: Record<ShopTab, 'tabTricks'> = { tricks: 'tabTricks', outfits: 'tabOutfits' as 'tabTricks', scarves: 'tabScarves' as 'tabTricks', packs: 'tabPacks' as 'tabTricks' };
+    q('shop-tabs').innerHTML = SHOP_TABS.map(
+      (tab) => `<button class="${tab === this.shopTab ? 'on' : ''}" data-action="shopTab" data-value="${tab}">${t.t(label[tab])}</button>`,
+    ).join('');
+    const sel = this.selectedEntry();
+    this.shopSel[this.shopTab] = sel.key;
+    const cards = this.shopEntries(this.shopTab)
+      .map((e) => {
+        const st = this.entryState(e);
+        const tier = e.tier ? `<span class="tier t${e.tier}">${'◆'.repeat(e.tier)}</span>` : '';
+        const sw = e.swatch ? `<span class="swatch" style="background:${e.swatch}"></span>` : '';
+        return `<button class="item ${e.key === sel.key ? 'on' : ''} ${st.owned ? 'owned' : ''} ${st.worn ? 'worn' : ''} ${e.featured ? 'featured' : ''}" data-action="shopSel" data-value="${e.key}">
+          ${sw}<span class="txt"><b>${e.name}</b>${this.shopTab === 'packs' ? '' : `<small>${this.shopTab === 'tricks' ? e.sub : ''}</small>`}</span>${tier}
+          <span class="tag">${st.tag}</span>
+        </button>`;
+      })
+      .join('');
+    const foot =
+      this.shopTab === 'packs'
+        ? `<div class="shop-foot">${this.store.demo ? `<p class="note">${t.t('demoNote')}</p>` : ''}<button class="btn small ghost" data-action="restore">${t.t('restore')}</button></div>`
+        : '';
+    q('shop-grid').innerHTML = cards + foot;
+    q('shop-detail').innerHTML = this.detailHtml(sel);
+    // the showcase plays the selected trick, or runs in the selected look
+    const it = sel.item;
+    if (it.kind === 'trick') this.preview?.set({ kind: 'trick', id: it.id });
+    else if (it.kind === 'product' && it.id === 'starter') this.preview?.set({ kind: 'trick', id: 'corkscrew' });
+    else this.preview?.set({ kind: 'run' });
+  }
+
+  private detailHtml(e: ShopEntry): string {
+    const t = this.i18n;
+    const sv = this.save;
+    const it = e.item;
+    const st = this.entryState(e);
+    let sub = e.sub;
+    let note = '';
+    if (it.kind === 'trick') {
+      const d = TRICK_BY_ID[it.id];
+      sub = t.t('trickInfo', { zone: t.zone(d.zone), tier: t.t(`tier${d.tier}` as 'tier1'), pts: d.points });
+      note = t.t('trickNote');
+    } else if (it.kind === 'product') {
+      sub = '';
+      note = e.sub;
+    }
+    let btn: string;
+    if (st.owned) {
+      const canWear = (it.kind === 'outfit' || it.kind === 'scarf') && !st.worn;
+      btn = canWear
+        ? `<button class="btn primary" data-action="shopAct">${t.t('equip')}</button>`
+        : `<button class="btn primary done" disabled>${st.tag}</button>`;
+    } else {
+      const price = shardPrice(it);
+      if (price !== null && sv.shards < price) btn = `<button class="btn primary" disabled>${t.t('notEnough', { n: t.num(price - sv.shards) })}</button>`;
+      else btn = `<button class="btn primary" data-action="shopAct">${t.t('buy')} · ${st.tag}</button>`;
+    }
+    return `
+      <div class="d-name">${e.name}${it.kind === 'product' && this.store.demo && !st.owned ? `<span class="demo">${t.t('demoBadge')}</span>` : ''}</div>
+      ${sub ? `<div class="d-sub">${sub}</div>` : ''}
+      ${note ? `<div class="d-note ${it.kind === 'product' ? 'keep' : ''}">${note}</div>` : ''}
+      ${btn}`;
+  }
+
+  private shopAct(): void {
+    const t = this.i18n;
+    const sv = this.save;
+    const e = this.selectedEntry();
+    const it = e.item;
+    if (it.kind === 'product') return void this.buyProduct(it.id);
+    if (owns(sv, it)) {
+      if (it.kind === 'outfit') sv.outfit = it.id;
+      else if (it.kind === 'scarf') sv.scarf = it.index;
+      else return;
+      writeSave(sv);
+      this.haptics.play('light');
+      return this.updateShop();
+    }
+    if (shardPrice(it) === null) {
+      // sold as a store product: the outfit's own, or inside the supporter pack
+      const prod = it.kind === 'outfit' ? OUTFIT_SHOP.find((o) => o.id === it.id)?.product : undefined;
+      if (prod === 'supporter') {
+        this.shopTab = 'packs';
+        this.shopSel.packs = 'supporter';
+        return this.updateShop();
+      }
+      if (prod) void this.buyProduct(prod);
+      return;
+    }
+    if (!buyWithShards(sv, it)) {
+      this.haptics.play('error');
+      return;
+    }
+    if (it.kind === 'outfit') sv.outfit = it.id;
+    if (it.kind === 'scarf') sv.scarf = it.index;
+    writeSave(sv);
+    this.syncOwned();
+    this.audio.event({ type: 'purchase' });
+    this.haptics.play('success');
+    this.showToast(t.t('purchased', { name: e.name }));
+    this.updateShop();
+  }
+
+  private async buyProduct(id: ProductId): Promise<void> {
+    const t = this.i18n;
+    const sv = this.save;
+    if (this.busy || owns(sv, { kind: 'product', id })) return;
+    this.busy = true;
+    const r = await this.store.purchase(id);
+    this.busy = false;
+    if (r !== 'ok') return;
+    grantProduct(sv, id);
+    const wear = PRODUCT_BY_ID[id].outfits?.[0];
+    if (wear) sv.outfit = wear;
+    writeSave(sv);
+    this.syncOwned();
+    this.audio.event({ type: 'purchase' });
+    this.haptics.play('success');
+    this.showToast(id === 'tip' || id === 'supporter' ? t.t('thanks') : t.t('purchased', { name: t.product(id)[0] }));
+    this.updateShop();
+  }
+
+  private async restore(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    const ids = await this.store.restore();
+    this.busy = false;
+    for (const id of ids) grantProduct(this.save, id, true);
+    writeSave(this.save);
+    this.syncOwned();
+    this.showToast(this.i18n.t('restored'));
+    this.updateShop();
+  }
+
+  private drawPreview(dt: number): void {
+    const sv = this.save;
+    const it = this.selectedEntry().item;
+    let outfit: OutfitId = sv.outfit;
+    let scarf = this.accent;
+    if (it.kind === 'outfit') outfit = it.id;
+    else if (it.kind === 'scarf') scarf = SCARVES[it.index].rgb;
+    else if (it.kind === 'product') outfit = PRODUCT_BY_ID[it.id].outfits?.[0] ?? outfit;
+    this.preview!.frame(dt, OUTFITS[outfit], scarf);
+  }
+
+  // ───────────────────────────── modal sheets (demo store / demo ad) ─────────────────────────────
+
+  private openModal(html: string, onOpen?: (el: HTMLElement) => void): Promise<boolean> {
+    this.modal?.(false);
+    document.querySelector('.modal')?.remove();
+    const el = document.createElement('div');
+    el.className = 'modal';
+    el.innerHTML = html;
+    document.getElementById('app')!.appendChild(el);
+    return new Promise((resolve) => {
+      this.modal = resolve;
+      onOpen?.(el);
+    });
+  }
+
+  private confirmSheet(id: ProductId): Promise<boolean> {
+    const t = this.i18n;
+    const [name, desc] = t.product(id);
+    return this.openModal(`
+      <div class="sheet fade-in">
+        <div class="kicker">${t.t('shop')} · <span class="demo">${t.t('demoBadge')}</span></div>
+        <h3>${name}</h3>
+        <p>${desc}</p>
+        <div class="price">${this.store.price(id, t.lang)}</div>
+        <p class="note">${t.t('demoNote')}</p>
+        <div class="row">
+          <button class="btn primary" data-action="modalYes">${t.t('confirm')}</button>
+          <button class="btn ghost" data-action="modalNo">${t.t('cancel')}</button>
+        </div>
+      </div>`);
+  }
+
+  /** Stand-in for a rewarded video: a few seconds, then the reward (closing early gives none). */
+  private demoAd(_placement: AdPlacement): Promise<boolean> {
+    const t = this.i18n;
+    const secs = 3;
+    return this.openModal(
+      `
+      <div class="sheet ad fade-in">
+        <div class="kicker">${t.t('adTitle')} · <span class="demo">${t.t('demoBadge')}</span></div>
+        <div class="ad-screen"><span>${t.t('adDemo')}</span><i style="animation-duration:${secs}s"></i></div>
+        <div class="row"><button class="btn small ghost" data-action="modalNo">${t.t('adClose')}</button></div>
+      </div>`,
+      () => {
+        const mine = this.modal;
+        setTimeout(() => {
+          if (this.modal === mine) this.action('modalYes');
+        }, secs * 1000);
+      },
+    );
+  }
+}
+
+interface ShopEntry {
+  key: string;
+  item: ShopItem;
+  name: string;
+  sub: string;
+  swatch?: string;
+  tier?: number;
+  featured?: boolean;
 }

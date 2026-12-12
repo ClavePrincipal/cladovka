@@ -261,11 +261,11 @@ export class CharacterArtist {
     ];
     const pants = this.tone(look.pants, far);
     this.fill(this.limb(pts, prof, side, b), pants, true);
-    if (look.stripe && !this.flat) this.stroke([hip, knee, ankle], this.tone(look.stripe, far, 0.1), 0.018 * b);
+    if (look.stripe && !this.flat) this.stroke([hip, knee, ankle], this.trim(look.stripe, far), 0.018 * b);
     // cuff
     if (!look.boots) {
       const c0 = lerpV(knee, ankle, 0.86);
-      this.fill(this.limb([c0, ankle], [[0.054, 0.058], [0.053, 0.055]], side, b, false), this.tone(look.pantsTrim, far), true);
+      this.fill(this.limb([c0, ankle], [[0.054, 0.058], [0.053, 0.055]], side, b, false), this.trim(look.pantsTrim, far), true);
     }
     // shoe
     if (look.boots) {
@@ -274,7 +274,7 @@ export class CharacterArtist {
     } else {
       this.local(SHAPES.sneakerSole, foot, this.tone(look.sole, far, -0.05), false);
       this.local(SHAPES.sneaker, foot, this.tone(look.shoes, far), true);
-      if (!this.flat) this.local(SHAPES.sneakerPanel, foot, this.tone(look.pantsTrim, far, 0.05), false);
+      if (!this.flat) this.local(SHAPES.sneakerPanel, foot, this.trim(look.pantsTrim, far), false);
     }
   }
 
@@ -293,9 +293,9 @@ export class CharacterArtist {
     ];
     if (flashlight && !this.flat) this.local(SHAPES.flashlight, hand, this.tone([40, 42, 48], far), false);
     this.fill(this.limb(pts, prof, side, b), this.tone(look.top, far), true);
-    if (look.stripe && !this.flat) this.stroke([sh, el, wr], this.tone(look.stripe, far, 0.1), 0.016 * b);
+    if (look.stripe && !this.flat) this.stroke([sh, el, wr], this.trim(look.stripe, far), 0.016 * b);
     const c0 = lerpV(el, wr, 0.84);
-    this.fill(this.limb([c0, wr], [[0.047, 0.047], [0.046, 0.046]], side, b, false), this.tone(look.topTrim, far), true);
+    this.fill(this.limb([c0, wr], [[0.047, 0.047], [0.046, 0.046]], side, b, false), this.trim(look.topTrim, far), true);
     const skin = look.gloves ?? look.skin;
     this.local(SHAPES.thumb, hand, this.tone(skin, far, 0.06), false);
     this.local(SHAPES.fist, hand, this.tone(skin, far), true);
@@ -323,7 +323,7 @@ export class CharacterArtist {
     if (this.flat) return;
     // hem band
     const hb = side > 0 ? tube([hem, hemTop], [0.126 * b, 0.125 * b], [0.124 * b, 0.125 * b], false) : tube([hem, hemTop], [0.124 * b, 0.125 * b], [0.126 * b, 0.125 * b], false);
-    this.fill(hb, this.tone(look.topTrim, false), true);
+    this.fill(hb, this.trim(look.topTrim, false), true);
     if (look.hood) this.local(TORSO.pocket, j.fTorso, this.tone(look.topTrim, false, 0.12), false);
     if (look.vest) {
       for (const y of [0.26, 0.4]) this.localLine(j.fTorso, -0.12, y, 0.125, y, this.accent(look.vest, 0.35), 0.03);
@@ -408,6 +408,13 @@ export class CharacterArtist {
     if (darken > 0) col = mix(col, L.tint, darken);
     else if (darken < 0) col = mix(col, c, -darken);
     return col;
+  }
+
+  /** Outfit trims (cuffs, hem, stripes) keep some of their colour so outfits read even as silhouettes. */
+  private trim(c: RGB, far: boolean): RGB {
+    if (this.flat) return this.flat;
+    const L = this.light;
+    return mix(c, L.tint, Math.min(0.95, L.tintAmt * 0.62 + (far ? L.far : 0)));
   }
 
   /** Colours that stay readable on a silhouette (scarf, reflective strips). */

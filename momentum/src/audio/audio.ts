@@ -224,7 +224,7 @@ export class Audio {
 
   // ───────────────────────────── events ─────────────────────────────
 
-  event(e: FxEvent): void {
+  event(e: FxEvent | { type: 'purchase' }): void {
     if (!this.ctx) return;
     switch (e.type) {
       case 'step':
@@ -339,6 +339,15 @@ export class Audio {
         break;
       case 'start':
         this.tone(120, 0.7, 0.06, 'sawtooth', 0, 380);
+        break;
+      case 'revive':
+        // reverse swell into a bright fifth: time rewinds
+        this.burst(0.7, 0.1, 'bandpass', 5200, 1.2, 0, 400);
+        [0, 7, 12].forEach((st, i) => this.tone(noteHz(st, 392), 0.6, 0.06, 'triangle', 0.35 + i * 0.06, undefined, true));
+        break;
+      case 'purchase':
+        [0, 4, 7, 12, 16].forEach((st, i) => this.tone(noteHz(st, 523.25), 0.5, 0.06, 'sine', i * 0.045, undefined, true));
+        this.burst(0.3, 0.04, 'bandpass', 6000, 2);
         break;
       case 'hintDone':
         this.tone(1318, 0.08, 0.04, 'sine', 0, undefined, true);

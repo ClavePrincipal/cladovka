@@ -1,4 +1,6 @@
 import type { PopupKey } from '../game/game';
+import type { ProductId } from '../game/shop';
+import type { OutfitId } from '../render/looks';
 import type { TrickId, ZoneKind } from '../game/tricks';
 import type { HintKind } from '../game/world';
 
@@ -78,6 +80,50 @@ const ru = {
   starsTotal: '{n} из {m}',
   newBest: 'Новое лучшее время',
   unlockDistrict: 'Пройди последний уровень района «{d}»',
+  shop: 'Магазин',
+  tabTricks: 'Трюки',
+  tabOutfits: 'Образы',
+  tabScarves: 'Шарфы',
+  tabPacks: 'Наборы',
+  buy: 'Купить',
+  equip: 'Надеть',
+  equipped: 'Надето',
+  owned: 'Есть',
+  inRotation: 'В ротации',
+  notEnough: 'Не хватает ◆ {n}',
+  free: 'Бесплатно',
+  tier1: 'Базовый',
+  tier2: 'Про',
+  tier3: 'Элита',
+  trickInfo: '{zone} · {tier} · {pts} очков',
+  trickNote: 'Купленные трюки чередуются в фирменных зонах своего типа. На звёзды и время не влияют.',
+  outfitNote: 'Только внешний вид.',
+  scarfNote: 'Цвет шарфа — это и цвет интерфейса.',
+  iapOnly: 'Продаётся отдельно',
+  inSupporter: 'В наборе «Поддержка»',
+  demoBadge: 'Демо',
+  demoNote: 'Демо-магазин: деньги не списываются. В сборке для App Store и Google Play здесь откроется системное окно оплаты.',
+  confirm: 'Подтвердить',
+  cancel: 'Отмена',
+  restore: 'Восстановить покупки',
+  restored: 'Покупки восстановлены',
+  purchased: 'Готово: {name}',
+  thanks: 'Спасибо, что поддерживаете игру!',
+  secondChance: 'Второй шанс',
+  reviveAd: 'Продолжить · ролик',
+  reviveFree: 'Продолжить',
+  reviveNote: 'Вернёшься на крышу чуть впереди, охранник отстанет. Один раз за забег.',
+  supporterPerk: 'Без рекламы — спасибо за поддержку',
+  noThanks: 'Нет, спасибо',
+  adTitle: 'Рекламный ролик',
+  adDemo: 'Демо: здесь будет видеоролик рекламодателя. Награда — после просмотра.',
+  adClose: 'Закрыть без награды',
+  doubleAd: '×2 за ролик',
+  doubled: 'Удвоено',
+  supporterX2: 'Поддержка ×2',
+  pickups: 'Подобрано',
+  reward: 'Награда',
+  wallet: 'Баланс',
 };
 
 type Dict = typeof ru;
@@ -156,6 +202,50 @@ const en: Dict = {
   starsTotal: '{n} of {m}',
   newBest: 'New best time',
   unlockDistrict: 'Finish the last level of {d}',
+  shop: 'Shop',
+  tabTricks: 'Tricks',
+  tabOutfits: 'Outfits',
+  tabScarves: 'Scarves',
+  tabPacks: 'Packs',
+  buy: 'Buy',
+  equip: 'Wear',
+  equipped: 'Wearing',
+  owned: 'Owned',
+  inRotation: 'In rotation',
+  notEnough: 'Need ◆ {n} more',
+  free: 'Free',
+  tier1: 'Basic',
+  tier2: 'Pro',
+  tier3: 'Elite',
+  trickInfo: '{zone} · {tier} · {pts} pts',
+  trickNote: 'Owned tricks take turns in signature zones of their kind. They never affect stars or times.',
+  outfitNote: 'Looks only.',
+  scarfNote: 'The scarf colour is the interface colour too.',
+  iapOnly: 'Sold separately',
+  inSupporter: 'Part of the Supporter pack',
+  demoBadge: 'Demo',
+  demoNote: 'Demo store: nothing is charged. In the App Store / Google Play build this opens the system payment sheet.',
+  confirm: 'Confirm',
+  cancel: 'Cancel',
+  restore: 'Restore purchases',
+  restored: 'Purchases restored',
+  purchased: 'Done: {name}',
+  thanks: 'Thank you for supporting the game!',
+  secondChance: 'Second chance',
+  reviveAd: 'Continue · watch ad',
+  reviveFree: 'Continue',
+  reviveNote: 'Back on a roof just ahead, with the guard far behind. Once per run.',
+  supporterPerk: 'No ad — thanks for your support',
+  noThanks: 'No thanks',
+  adTitle: 'Rewarded video',
+  adDemo: "Demo: an advertiser's video plays here. The reward comes after it ends.",
+  adClose: 'Close without reward',
+  doubleAd: '×2 · watch ad',
+  doubled: 'Doubled',
+  supporterX2: 'Supporter ×2',
+  pickups: 'Picked up',
+  reward: 'Reward',
+  wallet: 'Balance',
 };
 
 const HINTS: Record<Lang, Record<HintKind, [string, string]>> = {
@@ -256,6 +346,34 @@ const ZONE_NAMES: Record<Lang, Record<ZoneKind, string>> = {
   en: { air: 'Air', vault: 'Vaults', slide: 'Slides', climb: 'Walls' },
 };
 
+const OUTFIT_NAMES: Record<Lang, Record<OutfitId, string>> = {
+  ru: { street: 'Улица', track: 'Спорт', mint: 'Мята', courier: 'Курьер', shadow: 'Тень', neon: 'Неон', ronin: 'Ронин', gold: 'Золото' },
+  en: { street: 'Street', track: 'Track', mint: 'Mint', courier: 'Courier', shadow: 'Shadow', neon: 'Neon', ronin: 'Ronin', gold: 'Gold' },
+};
+
+const PRODUCT_TEXT: Record<Lang, Record<ProductId, [string, string]>> = {
+  ru: {
+    starter: ['Стартовый набор', 'Образ «Курьер», трюки «Штопор» и «Реверс» и ◆ 2 000. Можно купить один раз.'],
+    supporter: ['Поддержка', 'Золотой образ, ×2 осколков за каждый забег и второй шанс без рекламы. Навсегда.'],
+    outfit_neon: ['Образ «Неон»', 'Светящиеся бирюзовые вставки. Только внешний вид.'],
+    outfit_ronin: ['Образ «Ронин»', 'Белое с красным. Только внешний вид.'],
+    shards_s: ['Горсть осколков', '◆ 2 500 на трюки, образы и шарфы.'],
+    shards_m: ['Мешок осколков', '◆ 8 000 на трюки, образы и шарфы.'],
+    shards_l: ['Сундук осколков', '◆ 20 000 — почти весь каталог.'],
+    tip: ['Чашка кофе', 'Просто спасибо разработчику. Ничего не даёт, кроме нашей благодарности.'],
+  },
+  en: {
+    starter: ['Starter pack', 'Courier outfit, Corkscrew and Reverse Vault, and ◆ 2,000. One per player.'],
+    supporter: ['Supporter', 'Gold outfit, ×2 shards from every run and a second chance without ads. Forever.'],
+    outfit_neon: ['Neon outfit', 'Glowing teal trims. Looks only.'],
+    outfit_ronin: ['Ronin outfit', 'White and red. Looks only.'],
+    shards_s: ['Handful of shards', '◆ 2,500 for tricks, outfits and scarves.'],
+    shards_m: ['Bag of shards', '◆ 8,000 for tricks, outfits and scarves.'],
+    shards_l: ['Chest of shards', '◆ 20,000 — nearly the whole catalogue.'],
+    tip: ['Cup of coffee', 'A plain thank-you to the developer. It gives nothing but our gratitude.'],
+  },
+};
+
 export function detectLang(): Lang {
   const l = (navigator.language || 'en').toLowerCase();
   return /^(ru|uk|be|kk|ky|uz|tg|hy|az)/.test(l) ? 'ru' : 'en';
@@ -279,6 +397,13 @@ export class I18n {
   }
   zone(kind: ZoneKind): string {
     return ZONE_NAMES[this.lang][kind];
+  }
+  outfit(id: OutfitId): string {
+    return OUTFIT_NAMES[this.lang][id];
+  }
+  /** [name, description] */
+  product(id: ProductId): [string, string] {
+    return PRODUCT_TEXT[this.lang][id];
   }
   /** 00:42.17 */
   time(sec: number): string {

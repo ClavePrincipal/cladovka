@@ -53,6 +53,7 @@ export type FxEvent =
   | { type: 'caught' }
   | { type: 'bonus'; idx: number; count: number }
   | { type: 'finish' }
+  | { type: 'revive' }
   | { type: 'start' }
   | { type: 'birds' }
   | { type: 'hintDone' }
@@ -119,6 +120,8 @@ export class Game {
   private lastGainT = 0;
   stats: RunStats = Game.emptyStats();
   tutorial = false;
+  /** the second chance has been used this run */
+  revived = false;
   level: LevelDef | null = null;
   activeHint: Hint | null = null;
   hintSlow = false;
@@ -170,6 +173,7 @@ export class Game {
     this.hintSlow = false;
     this.goBanner = 0;
     this.overDelay = 0;
+    this.revived = false;
     this.trickCard = null;
     this.specialSlow = 0;
     this.gen.ensure(80, 0);
@@ -370,6 +374,54 @@ export class Game {
     this.fx.push({ type: cause === 'caught' ? 'caught' : 'gameOver' });
     if (cause === 'fall') this.camera.freezeAt(this.player.groundY + 1.5);
     if (cause === 'caught') this.camera.shake(0.35);
+  }
+
+  /** A second chance may still be taken this run (endless or a level, never the tutorial). */
+  get canRevive(): boolean {
+    return this.mode === 'over' && !this.tutorial && !this.revived && (this.stats.cause === 'fall' || this.stats.cause === 'caught');
+  }
+
+  /**
+   * Second chance: the runner is put back on a clear stretch of roof just ahead of where the run
+   * ended and sets off again; the guard restarts from far behind. Score, time and bonuses are kept.
+   */
+  revive(): boolean {
+    if (!this.canRevive) return false;
+    const p = this.player;
+    const from = Math.max(p.x, this.startX + this.distance) - 1;
+    this.gen.ensure(from + 120, this.distance);
+    const spot = this.safeSpot(from);
+    if (!spot) return false;
+    this.revived = true;
+    p.reset(spot.x, spot.y);
+    this.guard.reset(spot.x, spot.y);
+    this.camera.snap(p, this.world);
+    this.rx = p.x;
+    this.ry = p.y;
+    this.stats.cause = null;
+    this.overDelay = 0;
+    this.combo = 0;
+    this.flow = Math.min(this.flow, 1);
+    this.trickCard = null;
+    this.popups.length = 0;
+    this.mode = 'intro';
+    this.modeT = 0;
+    this.fx.push({ type: 'revive' });
+    return true;
+  }
+
+  /** First roof stretch after x that is long enough to restart on, with no obstacle right ahead. */
+  private safeSpot(x: number): { x: number; y: number } | null {
+    for (const b of this.world.buildings) {
+      if (b.x1 < x + 8) continue;
+      let sx = Math.max(b.x0 + 1.2, x + 1);
+      while (sx + 7 <= b.x1) {
+        const block = this.world.obstacles.find((o) => o.x1 > sx - 0.8 && o.x0 < sx + 6.5);
+        if (!block) return { x: sx, y: b.top };
+        sx = block.x1 + 1.2;
+      }
+    }
+    return null;
   }
 
   /** True once the end-of-run screen should be shown. */

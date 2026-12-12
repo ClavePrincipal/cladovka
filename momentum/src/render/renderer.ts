@@ -6,17 +6,11 @@ import { CharacterArtist, type Light, type Look } from './character';
 import { GUARD, OUTFITS } from './looks';
 import { Animator, POSES, cloneJoints, solve, type Joints } from './rig';
 import { RooftopArtist } from './rooftops';
+import { ScarfSim } from './scarf';
 import { drawBonuses, drawFinish, drawFinishLabel } from './level';
 import { drawTrickCard, drawZones, type CardLabels } from './zones';
 
 const WHITE: RGB = [255, 255, 255];
-
-interface ScarfNode {
-  x: number;
-  y: number;
-  px: number;
-  py: number;
-}
 
 interface SpeedLine {
   x: number;
@@ -55,7 +49,7 @@ export class Renderer {
   private guardJ: Joints | null = null;
   private beamDir: [number, number] = [1, 0];
   light: Light = { dir: [0.8, 0.6], rim: WHITE, rimAmt: 0.5, rimW: 0.02, tint: [0, 0, 0], tintAmt: 0.4, far: 0.2 };
-  private scarf: ScarfNode[] = [];
+  private scarf = new ScarfSim();
   private trail: Array<{ j: Joints; t: number }> = [];
   private trailT = 0;
   private speedLines: SpeedLine[] = [];
@@ -79,7 +73,7 @@ export class Renderer {
   }
 
   resetCosmetics(): void {
-    this.scarf.length = 0;
+    this.scarf.reset();
     this.trail.length = 0;
     this.anim.ready = false;
     this.guardAnim.ready = false;
@@ -213,89 +207,11 @@ export class Renderer {
   // ───────────────────────────── runner ─────────────────────────────
 
   private updateScarf(dt: number, flowLevel: number): void {
-    const j = this.joints!;
-    const n = 9 + flowLevel * 2;
-    const seg = 0.085;
-    const f = j.fChest;
-    const ax = j.neck[0] - (j.neck[0] - j.chest[0]) * 0.55 - f.x[0] * 0.07;
-    const ay = j.neck[1] - (j.neck[1] - j.chest[1]) * 0.55 - f.x[1] * 0.07;
-    if (this.scarf.length === 0 || Math.hypot(this.scarf[0].x - ax, this.scarf[0].y - ay) > 3) {
-      this.scarf = [];
-      for (let i = 0; i < n; i++) this.scarf.push({ x: ax - i * seg, y: ay, px: ax - i * seg, py: ay });
-    }
-    while (this.scarf.length < n) {
-      const t = this.scarf[this.scarf.length - 1];
-      this.scarf.push({ x: t.x - seg, y: t.y, px: t.x - seg, py: t.y });
-    }
-    if (this.scarf.length > n) this.scarf.length = n;
-    const steps = Math.min(4, Math.max(1, Math.ceil(dt / (1 / 120))));
-    const h = dt / steps;
-    for (let s = 0; s < steps; s++) {
-      const sc = this.scarf;
-      sc[0].x = ax;
-      sc[0].y = ay;
-      const drag = Math.exp(-4.5 * h);
-      for (let i = 1; i < sc.length; i++) {
-        const p = sc[i];
-        const vx = (p.x - p.px) * drag;
-        const vy = (p.y - p.py) * drag;
-        p.px = p.x;
-        p.py = p.y;
-        const flutter = Math.sin(this.time * 17 - i * 0.9) * 4 * (i / sc.length);
-        p.x += vx;
-        p.y += vy + (-9 + flutter) * h * h;
-      }
-      for (let it = 0; it < 3; it++) {
-        for (let i = 1; i < sc.length; i++) {
-          const a = sc[i - 1];
-          const b = sc[i];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const d = Math.hypot(dx, dy) || 1e-4;
-          const diff = (d - seg) / d;
-          if (i === 1) {
-            b.x -= dx * diff;
-            b.y -= dy * diff;
-          } else {
-            a.x += dx * diff * 0.5;
-            a.y += dy * diff * 0.5;
-            b.x -= dx * diff * 0.5;
-            b.y -= dy * diff * 0.5;
-          }
-        }
-      }
-    }
+    this.scarf.update(this.joints!, dt, this.time, 9 + flowLevel * 2);
   }
 
   private drawScarf(accent: RGB): void {
-    const sc = this.scarf;
-    if (sc.length < 2) return;
-    const ctx = this.ctx;
-    const left: Array<[number, number]> = [];
-    const right: Array<[number, number]> = [];
-    for (let i = 0; i < sc.length; i++) {
-      const a = sc[Math.max(0, i - 1)];
-      const b = sc[Math.min(sc.length - 1, i + 1)];
-      let nx = -(b.y - a.y);
-      let ny = b.x - a.x;
-      const len = Math.hypot(nx, ny) || 1;
-      nx /= len;
-      ny /= len;
-      const wdt = 0.075 * (1 - (i / sc.length) * 0.55);
-      left.push([sc[i].x + nx * wdt, sc[i].y + ny * wdt]);
-      right.push([sc[i].x - nx * wdt, sc[i].y - ny * wdt]);
-    }
-    ctx.fillStyle = css(mix(accent, this.light.tint, 0.22));
-    ctx.beginPath();
-    ctx.moveTo(left[0][0], left[0][1]);
-    for (let i = 1; i < left.length; i++) ctx.lineTo(left[i][0], left[i][1]);
-    for (let i = right.length - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
-    ctx.closePath();
-    ctx.fill();
-    // knot
-    ctx.beginPath();
-    ctx.arc(sc[0].x, sc[0].y, 0.07, 0, Math.PI * 2);
-    ctx.fill();
+    this.scarf.draw(this.ctx, mix(accent, this.light.tint, 0.22));
   }
 
   private drawTrail(game: Game, accent: RGB, dt: number): void {
