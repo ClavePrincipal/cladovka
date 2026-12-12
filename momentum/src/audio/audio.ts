@@ -277,6 +277,24 @@ export class Audio {
         this.chime(4 + Math.min(e.chain, 5) * 2, e.sketchy ? 0.07 : 0.13);
         if (!e.sketchy) this.chime(6 + Math.min(e.chain, 5) * 2, 0.07);
         break;
+      case 'special':
+        // whoosh rising into the slow-motion, with a struck bell on a perfect hit
+        this.burst(0.55, 0.12, 'bandpass', 300, 1.4, 0, 4200);
+        this.tone(110, 0.5, 0.12, 'sine', 0, 220);
+        if (e.grade === 'perfect') {
+          this.tone(1567.98, 1.1, 0.07, 'sine', 0.02, undefined, true);
+          this.tone(2349.3, 0.8, 0.035, 'sine', 0.03, undefined, true);
+          this.chime(12, 0.1);
+        } else this.chime(7, 0.09);
+        break;
+      case 'specialDone':
+        // resolve: a major chord, brighter for perfect
+        [0, 4, 7, 12].forEach((st, i) =>
+          this.tone(noteHz(st + (e.grade === 'perfect' ? 7 : 0), 261.63), 0.7, 0.06, 'triangle', i * 0.045, undefined, true),
+        );
+        this.tone(70, 0.25, 0.3, 'sine', 0, 40);
+        this.burst(0.2, 0.08, 'lowpass', 900);
+        break;
       case 'trickFail':
       case 'stumble':
         this.tone(90, 0.18, 0.25, 'sine', 0, 45);

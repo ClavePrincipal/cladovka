@@ -4,6 +4,7 @@ import { Guard } from './guard';
 import { Generator } from './generator';
 import { Particles } from './particles';
 import { Player, type Action, type PlayerEvent, type TrickKind } from './player';
+import { PERFECT_BONUS, STARTER_TRICKS, TRICKS, TRICK_BY_ID, type Grade, type TrickId, type ZoneKind } from './tricks';
 import { TARGET_RUN_SPEED, TUNING } from './tuning';
 import { World, type Hint } from './world';
 
@@ -49,11 +50,22 @@ export type FxEvent =
   | { type: 'tutorialDone' }
   | { type: 'gameOver' };
 
+/** The name card shown while a signature trick plays. */
+export interface TrickCard {
+  id: TrickId;
+  grade: Grade;
+  points: number;
+  t: number;
+  done: boolean;
+}
+
 export interface RunStats {
   distance: number;
   score: number;
   shards: number;
   tricks: number;
+  specials: number;
+  perfects: number;
   bestChain: number;
   moves: number;
   stumbles: number;
@@ -96,6 +108,11 @@ export class Game {
   activeHint: Hint | null = null;
   hintSlow = false;
   goBanner = 0;
+  /** tricks the player owns (set by the app from the save) */
+  ownedTricks: TrickId[] = [...STARTER_TRICKS];
+  private trickRot: Record<ZoneKind, number> = { air: 0, vault: 0, slide: 0, climb: 0 };
+  private specialSlow = 0;
+  trickCard: TrickCard | null = null;
   private overDelay = 0;
   private runnerSpeed = 0;
   /** interpolated render position */
@@ -103,7 +120,7 @@ export class Game {
   ry = 0;
 
   static emptyStats(): RunStats {
-    return { distance: 0, score: 0, shards: 0, tricks: 0, bestChain: 0, moves: 0, stumbles: 0, maxFlow: 0, cause: null, time: 0 };
+    return { distance: 0, score: 0, shards: 0, tricks: 0, specials: 0, perfects: 0, bestChain: 0, moves: 0, stumbles: 0, maxFlow: 0, cause: null, time: 0 };
   }
 
   get flowLevel(): number {
@@ -137,6 +154,8 @@ export class Game {
     this.hintSlow = false;
     this.goBanner = 0;
     this.overDelay = 0;
+    this.trickCard = null;
+    this.specialSlow = 0;
     this.gen.ensure(80, 0);
     this.guard.reset(this.player.x, this.player.y);
     this.camera.focus = 1;
@@ -176,6 +195,10 @@ export class Game {
     if (this.slowPulse > 0) {
       this.slowPulse -= dt;
       wantScale = Math.min(wantScale, 0.45);
+    }
+    if (this.specialSlow > 0) {
+      this.specialSlow -= dt;
+      wantScale = Math.min(wantScale, 0.32);
     }
     if (this.mode === 'over' || (this.mode === 'play' && !this.player.alive)) wantScale = 0.35;
     this.timeScale = damp(this.timeScale, wantScale, wantScale < this.timeScale ? 18 : 6, dt);
@@ -247,6 +270,11 @@ export class Game {
     this.gen.ensure(Math.max(this.camera.right, p.x + 32) + 45, this.distance);
     this.world.prune(Math.min(this.camera.left, p.x - 12) - 25);
     this.updateBirds(dt);
+    this.updateZones(dt);
+    if (this.trickCard) {
+      this.trickCard.t += dt;
+      if (this.trickCard.done && this.trickCard.t > 1.6) this.trickCard = null;
+    }
     this.particles.update(dt);
     for (const pp of this.popups) pp.t += dt;
     if (this.popups.length && this.popups[0].t > 1.4) this.popups.shift();
@@ -373,6 +401,36 @@ export class Game {
       case 'trickStart':
         this.completeHint('trick');
         break;
+      case 'special': {
+        // the showpiece: slow-motion, flash, name card
+        this.specialSlow = 0.3;
+        this.camera.punch = -0.4;
+        this.trickCard = { id: e.id, grade: e.grade, points: 0, t: 0, done: false };
+        // the name card speaks for this moment: drop the ordinary label of the move it replaced
+        for (let i = this.popups.length - 1; i >= 0; i--) if (this.popups[i].t < 0.05) this.popups.splice(i, 1);
+        P.sparks(p.x + 0.4, p.y + 1.2, e.grade === 'perfect' ? 16 : 9, 5);
+        this.completeHint('zone');
+        break;
+      }
+      case 'specialDone': {
+        const def = TRICK_BY_ID[e.id];
+        const bonus = e.grade === 'perfect' ? PERFECT_BONUS : 1;
+        this.stats.specials++;
+        if (e.grade === 'perfect') this.stats.perfects++;
+        if (scoring) {
+          const pts = Math.round(def.points * bonus);
+          this.gain(e.grade === 'perfect' ? 'perfect' : 'vault', pts, e.grade === 'perfect' ? 0.75 : 0.55, 0, true);
+          this.popups.pop();
+          if (this.trickCard && this.trickCard.id === e.id) {
+            this.trickCard.points = Math.round(pts * this.multiplier);
+            this.trickCard.done = true;
+            this.trickCard.t = 0;
+          }
+        }
+        this.camera.punch = 0.5;
+        P.sparks(p.x, p.y + 0.9, 14, 5);
+        break;
+      }
       case 'trick':
         this.stats.tricks++;
         if (scoring) this.gain(e.sketchy ? 'sketchy' : e.kind, (e.sketchy ? 120 : 250) * e.chain, e.sketchy ? 0.15 : 0.35, e.chain, !e.sketchy);
@@ -426,6 +484,28 @@ export class Game {
     }
   }
 
+  // ───────────────────────────── trick zones ─────────────────────────────
+
+  /** Give upcoming zones a trick (rotating through the owned ones), and mark the ones the runner passed. */
+  private updateZones(dt: number): void {
+    const px = this.player.x;
+    for (const z of this.world.zones) {
+      z.t += dt;
+      if (!z.trick && z.x0 < px + 70) z.trick = this.pickTrick(z.kind);
+      if (z.state === 'idle' && px > z.x1 + 0.05 && this.mode === 'play') {
+        z.state = 'miss';
+        z.t = 0;
+      }
+    }
+  }
+
+  private pickTrick(kind: ZoneKind): TrickId | null {
+    const owned = TRICKS.filter((t) => t.zone === kind && this.ownedTricks.includes(t.id));
+    if (owned.length === 0) return null;
+    const i = this.trickRot[kind]++ % owned.length;
+    return owned[i].id;
+  }
+
   // ───────────────────────────── tutorial ─────────────────────────────
 
   private completeHint(kind: Hint['kind']): void {
@@ -471,6 +551,12 @@ export class Game {
           this.hintSlow = air && p.x > h.at && p.time - p.rollPrepT > 0.6;
           if (p.grounded && p.x > h.at + 2) h.done = true;
           break;
+        case 'zone': {
+          const z = this.world.zones.find((zz) => zz.x1 > h.at - 4 && zz.x0 < h.at + 1);
+          this.hintSlow = !!z && z.state === 'idle' && p.state === 'run' && p.x > z.perfectX - 0.9 && p.x < z.x1;
+          if (p.x > h.at + 2.5) h.done = true;
+          break;
+        }
         case 'go':
           if (p.x > h.at) {
             h.done = true;

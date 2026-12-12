@@ -6,6 +6,7 @@ import { paletteAt, type Palette } from './palette';
 import { CharacterArtist, type Light, type Look } from './character';
 import { GUARD, OUTFITS } from './looks';
 import { Animator, POSES, cloneJoints, solve, type Joints } from './rig';
+import { drawTrickCard, drawZones, type CardLabels } from './zones';
 
 const WHITE: RGB = [255, 255, 255];
 
@@ -29,6 +30,8 @@ export interface RenderOptions {
   outfit?: Look;
   /** what the guard shouts (localised) */
   shout?: (kind: number) => string;
+  /** trick names and grades for the name card (localised) */
+  card?: CardLabels;
   startPhase: number;
   high: boolean;
   reduceMotion: boolean;
@@ -113,6 +116,7 @@ export class Renderer {
     this.drawObstacles(game, pal, back, viewL, viewR);
     this.drawShards(game, o.accent, pal, viewL, viewR);
     this.drawBirds(game, fg, viewL, viewR, viewT);
+    drawZones(ctx, game, pal, o.accent, this.time, viewL, viewR);
 
     // the guard and his flashlight go behind the runner
     this.light = sceneLight(pal, w, h);
@@ -133,6 +137,7 @@ export class Renderer {
     this.drawSpeedLines(game, pal, dt, o.reduceMotion);
     this.drawPopups(game, pal, o);
     this.drawShout(game, pal, o);
+    if (o.card) drawTrickCard(ctx, w, h, game, pal, o.accent, o.card);
     this.drawVignette(game, pal);
   }
 

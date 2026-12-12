@@ -1,8 +1,10 @@
 import { RNG, clamp } from '../core/math';
 import { TUNING } from './tuning';
+import type { ZoneKind } from './tricks';
 import type { Building, DecorKind, HintKind, World } from './world';
 
 const T = TUNING;
+const HW = T.body.halfWidth;
 const MIN_TOP = 2.5;
 const MAX_TOP = 15;
 const MAX_SPEED = T.runSpeed + T.flowSpeedBonus * 3;
@@ -50,6 +52,8 @@ export class Generator {
   private lastPattern: Pattern = 'flat';
   private tutorial: HintKind[] | null;
   private nextSeed = 1;
+  /** no trick zone before this x */
+  private nextZoneAt = 60;
   tutorialEndX = 0;
 
   constructor(
@@ -58,7 +62,7 @@ export class Generator {
     tutorial: boolean,
   ) {
     this.rng = new RNG(seed);
-    this.tutorial = tutorial ? ['jump', 'vault', 'slide', 'climb', 'trick', 'roll', 'go'] : null;
+    this.tutorial = tutorial ? ['jump', 'vault', 'slide', 'climb', 'trick', 'roll', 'zone', 'go'] : null;
   }
 
   get inTutorial(): boolean {
@@ -138,6 +142,45 @@ export class Generator {
     });
   }
 
+  /** May the next feature carry a trick zone? */
+  private zoneDue(): boolean {
+    return this.cursor >= this.nextZoneAt;
+  }
+
+  /**
+   * Place a trick zone for a feature whose key x is `at` (gap edge, box front, bar front, wall face).
+   * Windows are in runner x (feet centre) and match the ranges where the ordinary move is possible.
+   */
+  private zone(kind: ZoneKind, at: number, iconY: number, iconX = at): void {
+    let perfect = 0;
+    let x0 = 0;
+    let x1 = 0;
+    switch (kind) {
+      case 'air':
+        perfect = at - 0.45;
+        x0 = at - 2.6;
+        x1 = at + 0.25;
+        break;
+      case 'vault':
+        perfect = at - HW - 1.05;
+        x0 = at - HW - 2.45;
+        x1 = at - HW - 0.25;
+        break;
+      case 'slide':
+        perfect = at - HW - 1.6;
+        x0 = at - HW - 2.9;
+        x1 = at - HW - 0.35;
+        break;
+      case 'climb':
+        perfect = at - HW - 1.0;
+        x0 = at - HW - 1.85;
+        x1 = at - HW - 0.12;
+        break;
+    }
+    this.world.zones.push({ kind, perfectX: perfect, x0, x1, ix: iconX, iy: iconY, trick: null, state: 'idle', grade: null, t: 0 });
+    this.nextZoneAt = this.cursor + this.rng.range(45, 95);
+  }
+
   private nextPattern(distance: number): void {
     if (this.tutorial) {
       const step = this.tutorial.shift()!;
@@ -192,12 +235,20 @@ export class Generator {
           [-r.range(0.8, 2.0), 3],
           [r.range(0.4, 1.0), 1.4],
         ]);
+        if (dh <= 0.05 && this.zoneDue()) {
+          this.keepClear();
+          this.zone('air', this.cursor, this.top + 2.7, this.cursor + 0.6);
+        }
         this.gap(r.range(2.2, 3.0 + 1.3 * d), dh, r.chance(0.55));
         this.flatRun(r.range(4.2, 6));
         break;
       }
       case 'box':
         this.approach(d);
+        if (this.zoneDue()) {
+          this.keepClear();
+          this.zone('vault', this.cursor, this.top + 2.55, this.cursor + 0.6);
+        }
         this.box();
         if (d > 0.3 && r.chance(0.4)) {
           this.flatRun(r.range(3.6, 4.6));
@@ -207,14 +258,21 @@ export class Generator {
         break;
       case 'bar':
         this.approach(d);
+        if (this.zoneDue()) {
+          this.keepClear();
+          this.zone('slide', this.cursor, this.top + 0.75, this.cursor - 1.3);
+        }
         this.bar(r.range(1.3, 1.6 + 2.2 * d));
         this.flatRun(r.range(3.4, 5));
         break;
-      case 'wall':
+      case 'wall': {
         this.approach(d, 4, 6);
-        this.newBuilding(this.cursor, this.clampTop(this.top + r.range(1.6, 3.2)));
+        const up = this.clampTop(this.top + r.range(1.6, 3.2));
+        if (this.zoneDue() && up - this.top >= 1.5) this.zone('climb', this.cursor, up + 1.0, this.cursor - 0.2);
+        this.newBuilding(this.cursor, up);
         this.flatRun(r.range(4, 6));
         break;
+      }
       case 'step':
         this.approach(d, 3.5, 5.5);
         this.newBuilding(this.cursor, this.clampTop(this.top + r.range(0.6, 1.15)));
@@ -241,6 +299,10 @@ export class Generator {
       case 'trickgap': {
         this.approach(d, 4.5, 6.5);
         const dh = r.range(4.5, Math.min(7.5, this.top - MIN_TOP));
+        if (this.zoneDue()) {
+          this.keepClear();
+          this.zone('air', this.cursor, this.top + 2.7, this.cursor + 0.6);
+        }
         this.gap(r.range(4, 5.6), -dh, true);
         this.flatRun(r.range(6, 7.5));
         break;
@@ -392,6 +454,13 @@ export class Generator {
         this.flatRun(5);
         this.addHint('roll', this.cursor);
         this.newBuilding(this.cursor + 1.2, this.clampTop(this.top - 4.6));
+        this.flatRun(10);
+        break;
+      case 'zone':
+        this.flatRun(7);
+        this.addHint('zone', this.cursor, 12);
+        this.zone('vault', this.cursor, this.top + 2.55, this.cursor + 0.6);
+        this.box();
         this.flatRun(10);
         break;
       case 'go':

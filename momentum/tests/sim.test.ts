@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Game } from '../src/game/game';
 import { jumpReach } from '../src/game/generator';
+import { TRICKS } from '../src/game/tricks';
 import { TUNING } from '../src/game/tuning';
 import { botAct, type BotStyle } from './bot';
 
@@ -89,5 +90,36 @@ describe('tutorial', () => {
     expect(g.mode).not.toBe('over');
     expect(g.world.hints.every((h) => h.done)).toBe(true);
     expect(g.guard.active).toBe(true);
+  });
+});
+
+describe('signature tricks', () => {
+  it('zones appear on the course and every trick lands cleanly', () => {
+    const seen = new Set<string>();
+    let specials = 0;
+    let zones = 0;
+    for (const seed of [11, 23, 57]) {
+      const g = new Game();
+      g.setup({ seed });
+      g.ownedTricks = TRICKS.map((t) => t.id);
+      g.start();
+      const counted = new Set<object>();
+      let t = 0;
+      while (t < 600 && g.distance < 3000 && g.mode !== 'over') {
+        botAct(g);
+        g.step(TUNING.step);
+        for (const e of g.fx) if (e.type === 'specialDone') seen.add(e.id);
+        g.fx.length = 0;
+        for (const z of g.world.zones) counted.add(z);
+        t += TUNING.step;
+      }
+      expect(g.mode, `died (${g.stats.cause}) at ${g.distance.toFixed(1)} m`).not.toBe('over');
+      expect(g.stats.stumbles).toBe(0);
+      specials += g.stats.specials;
+      zones += counted.size;
+    }
+    expect(zones).toBeGreaterThan(60);
+    expect(specials).toBeGreaterThan(zones * 0.5);
+    expect([...seen].sort()).toEqual(TRICKS.map((t) => t.id).sort());
   });
 });

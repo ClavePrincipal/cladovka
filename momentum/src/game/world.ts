@@ -1,3 +1,5 @@
+import type { Grade, TrickId, ZoneKind } from './tricks';
+
 /** Rooftop solid: walkable top surface, extends infinitely downward. */
 export interface Building {
   x0: number;
@@ -60,7 +62,27 @@ export interface Bird {
   seed: number;
 }
 
-export type HintKind = 'jump' | 'vault' | 'slide' | 'climb' | 'roll' | 'trick' | 'go';
+export type HintKind = 'jump' | 'vault' | 'slide' | 'climb' | 'roll' | 'trick' | 'zone' | 'go';
+
+/**
+ * Trick zone: a marker over a gap / box / bar / wall. Swipe while the runner is inside [x0, x1]
+ * and the ordinary move becomes a signature trick; the closer to `perfectX`, the better the grade.
+ */
+export interface Zone {
+  kind: ZoneKind;
+  perfectX: number;
+  x0: number;
+  x1: number;
+  /** icon position */
+  ix: number;
+  iy: number;
+  /** assigned by the game from the tricks the player owns */
+  trick: TrickId | null;
+  state: 'idle' | 'hit' | 'miss';
+  grade: Grade | null;
+  /** seconds since the state changed */
+  t: number;
+}
 
 export interface Hint {
   kind: HintKind;
@@ -80,8 +102,10 @@ export class World {
   decor: Decor[] = [];
   birds: Bird[] = [];
   hints: Hint[] = [];
+  zones: Zone[] = [];
 
   reset(): void {
+    this.zones.length = 0;
     this.buildings.length = 0;
     this.obstacles.length = 0;
     this.shards.length = 0;
@@ -147,5 +171,16 @@ export class World {
     keep(this.decor, (d) => d.x + d.w > beforeX);
     keep(this.birds, (b) => b.x > beforeX - 10 && b.y < 80);
     keep(this.hints, (h) => h.at > beforeX - 30);
+    keep(this.zones, (z) => z.x1 > beforeX - 10);
+  }
+
+  /** The untouched zone whose window contains x (optionally of one kind). */
+  zoneAt(x: number, kind?: ZoneKind): Zone | null {
+    for (const z of this.zones) {
+      if (z.state !== 'idle' || !z.trick) continue;
+      if (kind && z.kind !== kind) continue;
+      if (x >= z.x0 && x <= z.x1) return z;
+    }
+    return null;
   }
 }

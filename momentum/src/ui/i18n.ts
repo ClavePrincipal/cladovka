@@ -1,4 +1,5 @@
 import type { PopupKey } from '../game/game';
+import type { TrickId, ZoneKind } from '../game/tricks';
 import type { HintKind } from '../game/world';
 
 export type Lang = 'ru' | 'en';
@@ -55,6 +56,9 @@ const ru = {
   go: 'Охранник на хвосте — беги!',
   recordToast: 'Новый рекорд!',
   m: 'м',
+  gradePerfect: 'Идеально',
+  gradeGood: 'Чисто',
+  signature: 'Фирменные',
 };
 
 type Dict = typeof ru;
@@ -111,6 +115,9 @@ const en: Dict = {
   go: 'Security on your tail — run!',
   recordToast: 'New record!',
   m: 'm',
+  gradePerfect: 'Perfect',
+  gradeGood: 'Clean',
+  signature: 'Signature',
 };
 
 const HINTS: Record<Lang, Record<HintKind, [string, string]>> = {
@@ -121,6 +128,7 @@ const HINTS: Record<Lang, Record<HintKind, [string, string]>> = {
     climb: ['↑', 'Свайп вверх у стены — взобраться'],
     trick: ['↑ →', 'Прыгни, а в воздухе свайп вверх или вправо — сальто'],
     roll: ['↓', 'Свайп вниз перед приземлением — перекат'],
+    zone: ['◆', 'Свайп вверх, когда кольцо сожмётся — фирменный трюк'],
     go: ['', 'Охранник на хвосте — беги!'],
   },
   en: {
@@ -130,6 +138,7 @@ const HINTS: Record<Lang, Record<HintKind, [string, string]>> = {
     climb: ['↑', 'Swipe up at a wall to climb it'],
     trick: ['↑ →', 'Jump, then swipe up or right in the air to flip'],
     roll: ['↓', 'Swipe down before landing to roll'],
+    zone: ['◆', 'Swipe up as the ring closes for a signature trick'],
     go: ['', 'Security on your tail — run!'],
   },
 };
@@ -173,6 +182,42 @@ const POPUPS: Record<Lang, Record<PopupKey, string>> = {
   },
 };
 
+const TRICK_NAMES: Record<Lang, Record<TrickId, string>> = {
+  ru: {
+    gainer: 'Гейнер',
+    corkscrew: 'Штопор',
+    doubleFront: 'Двойное вперёд',
+    doubleFull: 'Двойной винт',
+    kong: 'Конг',
+    dash: 'Дэш',
+    reverse: 'Реверс',
+    kongFlip: 'Конг-сальто',
+    diveRoll: 'Нырок',
+    kipUp: 'Подкат с кипом',
+    wallRun: 'Забег по стене',
+    wallFlip: 'Сальто со стены',
+  },
+  en: {
+    gainer: 'Gainer',
+    corkscrew: 'Corkscrew',
+    doubleFront: 'Double Front',
+    doubleFull: 'Double Full',
+    kong: 'Kong Vault',
+    dash: 'Dash Vault',
+    reverse: 'Reverse Vault',
+    kongFlip: 'Kong Flip',
+    diveRoll: 'Dive Roll',
+    kipUp: 'Kip-up Slide',
+    wallRun: 'Wall Run',
+    wallFlip: 'Wall Flip',
+  },
+};
+
+const ZONE_NAMES: Record<Lang, Record<ZoneKind, string>> = {
+  ru: { air: 'Прыжки', vault: 'Перемахи', slide: 'Подкаты', climb: 'Стены' },
+  en: { air: 'Air', vault: 'Vaults', slide: 'Slides', climb: 'Walls' },
+};
+
 export function detectLang(): Lang {
   const l = (navigator.language || 'en').toLowerCase();
   return /^(ru|uk|be|kk|ky|uz|tg|hy|az)/.test(l) ? 'ru' : 'en';
@@ -190,6 +235,12 @@ export class I18n {
   }
   popup(key: PopupKey): string {
     return POPUPS[this.lang][key].toUpperCase();
+  }
+  trick(id: TrickId): string {
+    return TRICK_NAMES[this.lang][id];
+  }
+  zone(kind: ZoneKind): string {
+    return ZONE_NAMES[this.lang][kind];
   }
   num(n: number): string {
     return Math.floor(n).toLocaleString(this.lang === 'ru' ? 'ru-RU' : 'en-US');

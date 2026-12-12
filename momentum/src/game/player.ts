@@ -1,7 +1,7 @@
 import { clamp, smoothstep } from '../core/math';
 import { TUNING } from './tuning';
-import type { SpecialState } from './tricks';
-import type { Building, Obstacle, World } from './world';
+import type { Grade, SpecialState, TrickId, ZoneKind } from './tricks';
+import type { Building, Obstacle, World, Zone } from './world';
 
 const T = TUNING;
 const HW = T.body.halfWidth;
@@ -38,6 +38,8 @@ export type PlayerEvent =
   | { type: 'trickFail' }
   | { type: 'stumble'; cause: StumbleCause }
   | { type: 'slam' }
+  | { type: 'special'; id: TrickId; grade: Grade; zone: ZoneKind }
+  | { type: 'specialDone'; id: TrickId; grade: Grade }
   | { type: 'step'; foot: 0 | 1 }
   | { type: 'fall' };
 
@@ -231,13 +233,18 @@ export class Player {
       case 'run':
       case 'slide':
       case 'roll':
+        if (this.special) return false;
         if (a === 'up') {
           if (this.underBar(world)) return false;
           this.contextUp(world);
           return true;
         }
         if (a === 'down') {
-          if (this.state === 'run') this.startSlide(world);
+          if (this.state === 'run') {
+            const z = world.zoneAt(this.x, 'slide');
+            this.startSlide(world);
+            if (z) this.beginSpecial(z, world);
+          }
           else if (this.state === 'slide') this.stateT = Math.min(this.stateT, 0.12);
           return true;
         }
@@ -251,9 +258,12 @@ export class Player {
       case 'stumble':
         return false;
       case 'air':
+        if (this.special) return true;
         if (a === 'up') {
           if (!this.jumpedSinceGround && this.time - this.lastGroundT <= T.coyoteTime) {
+            const z = world.zoneAt(this.x, 'air');
             this.jump(world, true);
+            if (z) this.beginSpecial(z, world);
             return true;
           }
           // A swipe right before touchdown is a jump request, not a flip that could never finish.
@@ -291,7 +301,9 @@ export class Player {
       const dist = o.x0 - right;
       const sameRoof = here !== null && o.x1 <= here.x1 + 0.01;
       if (sameRoof && dist >= -0.2 && dist <= T.vaultRange && Math.abs(o.y0 - this.y) < 0.15) {
-        this.startVault(o, false, dist);
+        const z = world.zoneAt(this.x, 'vault');
+        this.startVault(o, false, dist, z?.trick === 'kongFlip');
+        if (z) this.beginSpecial(z, world);
         return;
       }
     }
@@ -301,11 +313,63 @@ export class Player {
       const dh = next.top - this.y;
       if (dist <= T.climbRange) {
         if (dh <= T.stepHeight) this.startMantle(next, false);
-        else this.startClimb(next, false);
+        else {
+          const z = world.zoneAt(this.x, 'climb');
+          this.startClimb(next, false, z?.trick === 'wallFlip');
+          if (z) this.beginSpecial(z, world);
+        }
         return;
       }
     }
+    const z = world.zoneAt(this.x, 'air');
     this.jump(world, false);
+    if (z) this.beginSpecial(z, world);
+  }
+
+  // ───────────────────────────── signature tricks ─────────────────────────────
+
+  /** Turn the move that just started into the zone's signature trick. */
+  private beginSpecial(z: Zone, world: World): void {
+    const id = z.trick;
+    if (!id) return;
+    const grade: Grade = Math.abs(this.x - z.perfectX) <= 0.38 ? 'perfect' : 'good';
+    z.state = 'hit';
+    z.grade = grade;
+    z.t = 0;
+    let dur = 0.7;
+    let a = 0;
+    let b = 1;
+    switch (z.kind) {
+      case 'air':
+        dur = Math.max(0.42, this.timeToLand(world, 3));
+        break;
+      case 'vault':
+      case 'climb': {
+        const m = this.move;
+        if (!m) return;
+        dur = m.dur;
+        a = m.uA;
+        b = m.uB;
+        break;
+      }
+      case 'slide': {
+        let end = this.x + 2;
+        for (const o of world.obstacles) if (o.kind === 'bar' && o.x1 > this.x && o.x0 < this.x + 4) end = Math.max(end, o.x1);
+        const tEnd = (end + HW - this.x) / Math.max(this.vx, 4);
+        dur = clamp(tEnd + 0.42, 0.7, 1.2);
+        a = b = clamp(tEnd / dur, 0.2, 0.85);
+        break;
+      }
+    }
+    this.special = { id, zone: z.kind, t: 0, dur, grade, a, b };
+    this.events.push({ type: 'special', id, grade, zone: z.kind });
+  }
+
+  private finishSpecial(): void {
+    const s = this.special;
+    if (!s) return;
+    this.special = null;
+    this.events.push({ type: 'specialDone', id: s.id, grade: s.grade });
   }
 
   private jump(world: World, coyote: boolean): void {
@@ -346,6 +410,7 @@ export class Player {
   }
 
   private startStumble(cause: StumbleCause): void {
+    this.special = null;
     this.setState('stumble');
     this.vx = cause === 'wall' ? 0 : T.stumbleSpeed;
     this.trick = null;
@@ -362,13 +427,13 @@ export class Player {
     this.events.push({ type: 'trickStart', kind });
   }
 
-  /** Ballistic look-ahead: seconds until the feet would touch something (capped at 0.3 s). */
-  timeToLand(world: World): number {
+  /** Ballistic look-ahead: seconds until the feet would touch something (1 if nothing within `horizon`). */
+  timeToLand(world: World, horizon = 0.3): number {
     let x = this.x;
     let y = this.y;
     let vy = this.vy;
     const h = 1 / 120;
-    for (let t = 0; t < 0.3; t += h) {
+    for (let t = 0; t < horizon; t += h) {
       vy -= T.gravity * h;
       const ny = y + vy * h;
       x += this.vx * h;
@@ -378,12 +443,13 @@ export class Player {
       }
       y = ny;
     }
-    return 1;
+    return horizon > 0.3 ? horizon : 1;
   }
 
   // ───────────────────────────── moves ─────────────────────────────
 
   private beginMove(m: Omit<Move, 't'>): void {
+    if (this.special && this.special.zone === 'air') this.finishSpecial();
     this.move = { ...m, t: 0 };
     this.setState('move');
     this.trick = null;
@@ -391,7 +457,7 @@ export class Player {
     this.crouchUntilX = -Infinity;
   }
 
-  private startVault(o: Obstacle, clumsy: boolean, dist = 0): void {
+  private startVault(o: Obstacle, clumsy: boolean, dist = 0, flip = false): void {
     o.cleared = true;
     const xs = this.x;
     const y0 = o.y0;
@@ -399,20 +465,27 @@ export class Player {
     const xe = o.x1 + HW + 0.5;
     const span = xe - xs;
     const speed = clumsy ? 3.6 : Math.max(this.vx, 6.8);
-    const dur = span / speed + (clumsy ? 0.12 : 0);
+    let dur = span / speed + (clumsy ? 0.12 : 0);
     const uIn = clamp((o.x0 - HW * 0.5 - xs) / span, 0.05, 0.8);
     const uOut = clamp((o.x1 + HW * 0.3 - xs) / span, uIn + 0.05, 0.95);
+    const path = [
+      { u: 0, x: xs, y: y0 },
+      { u: uIn * 0.6, x: xs + span * uIn * 0.6, y: y0 + h * 0.55 },
+      { u: uIn, x: xs + span * uIn, y: y0 + h + 0.06 },
+      { u: uOut, x: xs + span * uOut, y: y0 + h + 0.04 },
+      { u: 1, x: xe, y: y0 },
+    ];
+    if (flip) {
+      // pop off the box into a somersault: higher exit, longer flight
+      path[4] = { u: uOut + (1 - uOut) * 0.45, x: xs + span * uOut + (xe + 1.0 - xs - span * uOut) * 0.45, y: y0 + h + 0.75 };
+      path.push({ u: 1, x: xe + 1.0, y: y0 });
+      dur *= 1.45;
+    }
     this.beginMove({
       kind: 'vault',
       clumsy,
       dur,
-      path: [
-        { u: 0, x: xs, y: y0 },
-        { u: uIn * 0.6, x: xs + span * uIn * 0.6, y: y0 + h * 0.55 },
-        { u: uIn, x: xs + span * uIn, y: y0 + h + 0.06 },
-        { u: uOut, x: xs + span * uOut, y: y0 + h + 0.04 },
-        { u: 1, x: xe, y: y0 },
-      ],
+      path,
       exitVx: clumsy ? 4 : Math.max(this.vx, this.targetSpeed * 0.98),
       height: h,
       uA: uIn,
@@ -422,7 +495,7 @@ export class Player {
     this.events.push({ type: 'vault', perfect, clumsy });
   }
 
-  private startClimb(wall: Building, clumsy: boolean): void {
+  private startClimb(wall: Building, clumsy: boolean, flip = false): void {
     const xs = this.x;
     const y0 = this.y;
     const dh = wall.top - y0;
@@ -430,20 +503,26 @@ export class Player {
     const runDist = Math.max(0, wx - xs);
     const a = runDist / Math.max(this.vx, clumsy ? 3 : 6);
     const b = (0.17 + 0.07 * dh) * (clumsy ? 2.1 : 1);
-    const c = clumsy ? 0.26 : 0.13;
+    const c = (clumsy ? 0.26 : 0.13) + (flip ? 0.26 : 0);
     const dur = a + b + c;
     const uA = a / dur;
     const uB = (a + b) / dur;
+    const path = [
+      { u: 0, x: xs, y: y0 },
+      { u: uA, x: wx, y: y0 + 0.15 },
+      { u: uB, x: wx + 0.1, y: wall.top + 0.15 },
+      { u: 1, x: wall.x0 + 0.55, y: wall.top },
+    ];
+    if (flip) {
+      // spring off the lip into a front somersault
+      path[3] = { u: uB + (1 - uB) * 0.5, x: wall.x0 + 0.75, y: wall.top + 0.95 };
+      path.push({ u: 1, x: wall.x0 + 1.7, y: wall.top });
+    }
     this.beginMove({
       kind: 'climb',
       clumsy,
       dur,
-      path: [
-        { u: 0, x: xs, y: y0 },
-        { u: uA, x: wx, y: y0 + 0.15 },
-        { u: uB, x: wx + 0.1, y: wall.top + 0.15 },
-        { u: 1, x: wall.x0 + 0.55, y: wall.top },
-      ],
+      path,
       exitVx: clumsy ? 3.5 : Math.max(6.5, this.vx * 0.88),
       height: dh,
       uA,
@@ -502,6 +581,7 @@ export class Player {
   private updateMove(dt: number): void {
     const m = this.move!;
     m.t += dt;
+    if (this.special) this.special.t = m.t;
     const u = clamp(m.t / m.dur, 0, 1);
     const p = m.path;
     let i = 1;
@@ -522,6 +602,7 @@ export class Player {
       this.jumpedSinceGround = false;
       this.move = null;
       this.setState('run');
+      this.finishSpecial();
     }
   }
 
@@ -554,6 +635,14 @@ export class Player {
     // timers
     switch (this.state) {
       case 'slide':
+        if (this.special) {
+          this.special.t += dt;
+          if (this.special.t >= this.special.dur && !this.underBar(world, 0.6)) {
+            this.setState('run');
+            this.finishSpecial();
+          }
+          break;
+        }
         // never stand up right in front of a bar
         if (this.stateT >= T.slideTime && !this.underBar(world, 0.6)) this.setState('run');
         break;
@@ -639,6 +728,7 @@ export class Player {
 
   private updateAir(dt: number, world: World): void {
     this.airTime += dt;
+    if (this.special) this.special.t += dt;
     this.vy -= T.gravity * dt;
     if (this.fastFall && this.vy < 4) this.vy -= T.fastFall * dt;
 
@@ -717,6 +807,7 @@ export class Player {
         return;
       }
       if (sup === -Infinity && this.y < this.groundY - 8) {
+        this.special = null;
         this.setState('dead');
         this.events.push({ type: 'fall' });
       }
@@ -732,6 +823,18 @@ export class Player {
     this.jumpedSinceGround = false;
     this.fastFall = false;
     this.landImpact = clamp(fall / 5, 0.25, 1);
+
+    if (this.special) {
+      this.finishSpecial();
+      this.rollPrepT = -10;
+      if (fall > T.hardLandHeight * 0.8) {
+        this.startRoll(false);
+        return;
+      }
+      this.setState(this.x < this.crouchUntilX ? 'stumble' : 'run');
+      this.events.push({ type: 'land', fall });
+      return;
+    }
 
     if (this.trick) {
       const p = this.trick.t / this.trick.dur;

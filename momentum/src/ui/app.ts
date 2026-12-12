@@ -4,7 +4,9 @@ import { loadSave, writeSave, type SaveData } from '../core/storage';
 import { Game, type FxEvent } from '../game/game';
 import { HapticsOut, exitApp, initNative, type HapticKind } from '../platform/native';
 import { phaseIndex } from '../render/palette';
+import type { Grade, TrickId } from '../game/tricks';
 import { Renderer } from '../render/renderer';
+import { GOLD } from '../render/zones';
 import { I18n, detectLang } from './i18n';
 import { Input, type InputAction } from './input';
 import { SCARVES } from './scarves';
@@ -60,6 +62,13 @@ export class App {
   private lastTime = 0;
   private overShown = false;
   private shardsBefore = 0;
+  private get accent(): RGB {
+    return (SCARVES[this.save.scarf] ?? SCARVES[0]).rgb;
+  }
+  private cardLabels = {
+    trick: (id: TrickId): string => this.i18n.trick(id),
+    grade: (g: Grade): string => this.i18n.t(g === 'perfect' ? 'gradePerfect' : 'gradeGood'),
+  };
 
   constructor() {
     this.save = loadSave();
@@ -111,10 +120,11 @@ export class App {
       g.fx.length = 0;
     }
 
-    const accent = SCARVES[this.save.scarf]?.rgb ?? SCARVES[0].rgb;
+    const accent = this.accent;
     this.renderer.render(g, frozen ? 0 : dt, {
       label: (k) => this.i18n.popup(k),
       shout: (k) => this.i18n.t(k ? 'shoutGot' : 'shoutStop'),
+      card: this.cardLabels,
       accent,
       startPhase: this.startPhase,
       high: this.save.settings.quality === 'high',
@@ -367,7 +377,7 @@ export class App {
         break;
       case 'vault':
         h(e.perfect ? 'medium' : 'light');
-        if (e.perfect) this.renderer.doFlash(SCARVES[this.save.scarf].rgb, 0.06);
+        if (e.perfect) this.renderer.doFlash(this.accent, 0.06);
         break;
       case 'climb':
       case 'ledge':
@@ -386,12 +396,19 @@ export class App {
       case 'trick':
         h('medium');
         break;
+      case 'special':
+        h(e.grade === 'perfect' ? 'success' : 'medium');
+        this.renderer.doFlash(e.grade === 'perfect' ? GOLD : this.accent, e.grade === 'perfect' ? 0.22 : 0.12);
+        break;
+      case 'specialDone':
+        h('medium');
+        break;
       case 'shard':
         h('select');
         break;
       case 'flowUp':
         h('success');
-        this.renderer.doFlash(SCARVES[this.save.scarf].rgb, 0.08);
+        this.renderer.doFlash(this.accent, 0.08);
         this.els.flowLabel.classList.add('pop');
         setTimeout(() => this.els.flowLabel.classList.remove('pop'), 180);
         break;
