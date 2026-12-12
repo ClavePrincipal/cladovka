@@ -1,5 +1,6 @@
 import { clamp, smoothstep } from '../core/math';
 import { TUNING } from './tuning';
+import type { SpecialState } from './tricks';
 import type { Building, Obstacle, World } from './world';
 
 const T = TUNING;
@@ -90,6 +91,8 @@ export class Player {
   rollPrepT = -10;
   fastFall = false;
   trick: Trick | null = null;
+  /** signature trick in progress (from a trick zone) */
+  special: SpecialState | null = null;
   private nextTrick: TrickKind | null = null;
   trickChain = 0;
   /** rotation of the last completed trick, kept so the pose doesn't snap */
@@ -112,6 +115,7 @@ export class Player {
     this.groundY = y;
     this.peakY = y;
     this.trick = null;
+    this.special = null;
     this.nextTrick = null;
     this.move = null;
     this.crouchUntilX = -Infinity;

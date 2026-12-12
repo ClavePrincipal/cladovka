@@ -3,7 +3,9 @@ import type { Game, Popup, PopupKey } from '../game/game';
 import type { Decor, Obstacle } from '../game/world';
 import { Background } from './background';
 import { paletteAt, type Palette } from './palette';
-import { Animator, BONES, solve, type Joints } from './rig';
+import { CharacterArtist, type Light, type Look } from './character';
+import { GUARD, OUTFITS } from './looks';
+import { Animator, POSES, cloneJoints, solve, type Joints } from './rig';
 
 const WHITE: RGB = [255, 255, 255];
 
@@ -24,6 +26,9 @@ interface SpeedLine {
 export interface RenderOptions {
   label: (key: PopupKey) => string;
   accent: RGB;
+  outfit?: Look;
+  /** what the guard shouts (localised) */
+  shout?: (kind: number) => string;
   startPhase: number;
   high: boolean;
   reduceMotion: boolean;
@@ -38,6 +43,11 @@ export class Renderer {
   private bg = new Background();
   private anim = new Animator();
   private joints: Joints | null = null;
+  private artist = new CharacterArtist();
+  private guardAnim = new Animator();
+  private guardJ: Joints | null = null;
+  private beamDir: [number, number] = [1, 0];
+  light: Light = { dir: [0.8, 0.6], rim: WHITE, rimAmt: 0.5, rimW: 0.02, tint: [0, 0, 0], tintAmt: 0.4, far: 0.2 };
   private scarf: ScarfNode[] = [];
   private trail: Array<{ j: Joints; t: number }> = [];
   private trailT = 0;
@@ -65,6 +75,7 @@ export class Renderer {
     this.scarf.length = 0;
     this.trail.length = 0;
     this.anim.ready = false;
+    this.guardAnim.ready = false;
     this.flash = 0;
   }
 
@@ -103,8 +114,9 @@ export class Renderer {
     this.drawShards(game, o.accent, pal, viewL, viewR);
     this.drawBirds(game, fg, viewL, viewR, viewT);
 
-    // drone beam goes behind the runner
-    this.drawBeam(game, pal);
+    // the guard and his flashlight go behind the runner
+    this.light = sceneLight(pal, w, h);
+    this.drawGuard(game, pal, dt);
 
     // runner
     const intro = game.mode === 'intro';
@@ -112,15 +124,15 @@ export class Renderer {
     this.joints = solve(pose, game.rx, game.ry, this.joints ?? undefined);
     this.updateScarf(dt * Math.max(0.25, game.timeScale), game.flowLevel);
     this.drawTrail(game, o.accent, dt);
-    this.drawRunner(this.joints, fg, mix(fg, pal.haze, 0.3), o.accent);
+    this.drawRunner(this.joints, o.outfit ?? OUTFITS.street, o.accent);
 
     this.drawParticles(game, pal, o.accent);
-    this.drawDrone(game, pal);
 
     // ── overlays (screen space)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.drawSpeedLines(game, pal, dt, o.reduceMotion);
     this.drawPopups(game, pal, o);
+    this.drawShout(game, pal, o);
     this.drawVignette(game, pal);
   }
 
@@ -476,8 +488,9 @@ export class Renderer {
     const j = this.joints!;
     const n = 9 + flowLevel * 2;
     const seg = 0.085;
-    const ax = j.neck[0] - (j.neck[0] - j.chest[0]) * 0.4;
-    const ay = j.neck[1] - (j.neck[1] - j.chest[1]) * 0.4;
+    const f = j.fChest;
+    const ax = j.neck[0] - (j.neck[0] - j.chest[0]) * 0.55 - f.x[0] * 0.07;
+    const ay = j.neck[1] - (j.neck[1] - j.chest[1]) * 0.55 - f.x[1] * 0.07;
     if (this.scarf.length === 0 || Math.hypot(this.scarf[0].x - ax, this.scarf[0].y - ay) > 3) {
       this.scarf = [];
       for (let i = 0; i < n; i++) this.scarf.push({ x: ax - i * seg, y: ay, px: ax - i * seg, py: ay });
@@ -562,152 +575,127 @@ export class Renderer {
     this.trailT += dt;
     if (active && this.trailT > 0.05 && this.joints) {
       this.trailT = 0;
-      this.trail.push({ j: JSON.parse(JSON.stringify(this.joints)) as Joints, t: 0 });
+      this.trail.push({ j: cloneJoints(this.joints), t: 0 });
       if (this.trail.length > 5) this.trail.shift();
     }
     for (const tr of this.trail) tr.t += dt;
     while (this.trail.length && (this.trail[0].t > 0.28 || !active)) this.trail.shift();
     for (const tr of this.trail) {
-      const a = (1 - tr.t / 0.28) * 0.28;
-      const c = accent;
-      this.drawBody(tr.j, c, c, a);
+      const a = (1 - tr.t / 0.28) * 0.26;
+      this.artist.draw(this.ctx, tr.j, OUTFITS.street, this.light, { alpha: a, flat: accent });
     }
   }
 
-  private drawBody(j: Joints, near: RGB, far: RGB, alpha: number): void {
-    const ctx = this.ctx;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.globalAlpha = alpha;
-    const limb = (pts: Array<[number, number]>, width: number): void => {
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-      ctx.stroke();
-    };
-    ctx.strokeStyle = css(far);
-    limb([j.shoulder, j.elbow2, j.hand2], 0.095);
-    limb([j.hip, j.knee2, j.foot2], 0.135);
-    limb([j.foot2, j.toe2], 0.09);
-    ctx.strokeStyle = css(near);
-    limb([j.hip, j.chest], 0.23);
-    limb([j.chest, j.neck], 0.11);
-    ctx.fillStyle = css(near);
-    ctx.beginPath();
-    ctx.arc(j.head[0], j.head[1], BONES.head, 0, Math.PI * 2);
-    ctx.fill();
-    limb([j.hip, j.knee1, j.foot1], 0.145);
-    limb([j.foot1, j.toe1], 0.095);
-    limb([j.shoulder, j.elbow1, j.hand1], 0.1);
-    ctx.globalAlpha = 1;
-  }
-
-  private drawRunner(j: Joints, near: RGB, far: RGB, accent: RGB): void {
-    this.drawScarf(accent);
-    this.drawBody(j, near, far, 1);
+  private drawRunner(j: Joints, look: Look, accent: RGB): void {
+    this.drawScarf(mix(accent, this.light.tint, this.light.tintAmt * 0.35));
+    this.artist.draw(this.ctx, j, look, this.light, { scarf: accent, time: this.time });
   }
 
   // ───────────────────────────── drone ─────────────────────────────
 
-  private drawBeam(game: Game, pal: Palette): void {
-    const c = game.chaser;
-    if (!c.active && game.mode !== 'intro') return;
+  private drawGuard(game: Game, pal: Palette, dt: number): void {
+    const gd = game.guard;
+    if (!gd.active) return;
     const ctx = this.ctx;
-    const p = game.player;
-    const ex = c.x + 0.35;
-    const ey = c.y - 0.15;
-    const tx = game.rx + 0.3;
-    const ty = game.ry + 0.9;
-    const dx = tx - ex;
-    const dy = ty - ey;
+    const cam = game.camera;
+    const ts = dt * Math.max(0.25, game.timeScale);
+    const override = gd.lunge > 0 ? (gd.lunge < 0.45 ? POSES.tackle : POSES.winded) : null;
+    const pose = this.guardAnim.update(gd, this.time, ts, false, override);
+    const j = (this.guardJ = solve(pose, gd.rx, gd.ry, this.guardJ ?? undefined, 1.04));
+    const onScreen = gd.rx > cam.left - 2 && gd.rx < cam.right + 2;
+
+    // flashlight beam: from the torch toward the runner, reaching into the frame even from off-screen
+    const hf = j.fHand2;
+    const ex = hf.o[0] + hf.x[0] * 0.24 + hf.y[0] * 0.05;
+    const ey = hf.o[1] + hf.x[1] * 0.24 + hf.y[1] * 0.05;
+    const tx = game.rx + 0.2;
+    const ty = game.ry + 1.0;
+    let dx = tx - ex;
+    let dy = ty - ey;
     const len = Math.hypot(dx, dy) || 1;
-    const ux = dx / len;
-    const uy = dy / len;
-    const far = len + 4;
-    const spread = 0.13;
+    dx /= len;
+    dy /= len;
+    const k = len > 1.6 && gd.lunge === 0 ? 1 - Math.exp(-10 * ts) : 0;
+    this.beamDir = [this.beamDir[0] + (dx - this.beamDir[0]) * k, this.beamDir[1] + (dy - this.beamDir[1]) * k];
+    const bl = Math.hypot(this.beamDir[0], this.beamDir[1]) || 1;
+    const ux = this.beamDir[0] / bl;
+    const uy = this.beamDir[1] / bl;
+    const danger = gd.danger;
+    const night = clamp(pal.windowOn * 1.6 + pal.stars * 0.4, 0, 1);
+    const far = len + 5;
+    const spread = 0.16;
     const nx = -uy;
     const ny = ux;
-    const danger = c.danger;
-    const night = pal.windowOn;
-    const col = mix(mix([255, 250, 235], [255, 90, 80], danger * 0.8), pal.window, night * 0.2);
-    const a = (0.1 + 0.16 * night + 0.12 * danger) * (p.alive ? 1 : 1.5);
-    const g = ctx.createLinearGradient(ex, ey, ex + ux * far, ey + uy * far);
-    g.addColorStop(0, css(col, a * 1.6));
-    g.addColorStop(0.6, css(col, a));
-    g.addColorStop(1, css(col, 0));
-    ctx.save();
-    if (night > 0.3) ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = g;
+    const col = mix([255, 244, 214], pal.window, 0.25);
+    const a = (0.05 + 0.2 * night) * (0.6 + 0.6 * danger);
+    if (a > 0.01 && len < 30) {
+      const g = ctx.createLinearGradient(ex, ey, ex + ux * far, ey + uy * far);
+      g.addColorStop(0, css(col, a * 1.8));
+      g.addColorStop(0.5, css(col, a));
+      g.addColorStop(1, css(col, 0));
+      ctx.save();
+      if (night > 0.3) ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(ex + nx * 0.04, ey + ny * 0.04);
+      ctx.lineTo(ex + ux * far + nx * far * spread, ey + uy * far + ny * far * spread);
+      ctx.lineTo(ex + ux * far - nx * far * spread, ey + uy * far - ny * far * spread);
+      ctx.lineTo(ex - nx * 0.04, ey - ny * 0.04);
+      ctx.closePath();
+      ctx.fill();
+      if (night > 0.2) {
+        const pool = ctx.createRadialGradient(tx, ty, 0.1, tx, ty, 1.5);
+        pool.addColorStop(0, css(col, a * 1.1));
+        pool.addColorStop(1, css(col, 0));
+        ctx.fillStyle = pool;
+        ctx.fillRect(tx - 1.5, ty - 1.5, 3, 3);
+      }
+      ctx.restore();
+    }
+    if (!onScreen) return;
+    this.artist.draw(ctx, j, GUARD, this.light, { flashlight: true, time: this.time });
+    // torch lens glint
+    ctx.fillStyle = css(col, 0.5 + 0.4 * night);
     ctx.beginPath();
-    ctx.moveTo(ex + nx * 0.08, ey + ny * 0.08);
-    ctx.lineTo(ex + ux * far + nx * far * spread, ey + uy * far + ny * far * spread);
-    ctx.lineTo(ex + ux * far - nx * far * spread, ey + uy * far - ny * far * spread);
-    ctx.lineTo(ex - nx * 0.08, ey - ny * 0.08);
-    ctx.closePath();
+    ctx.arc(ex, ey, 0.05, 0, Math.PI * 2);
     ctx.fill();
-    // light pool on the runner
-    const pool = ctx.createRadialGradient(tx, ty, 0.1, tx, ty, 1.6);
-    pool.addColorStop(0, css(col, a * 1.2));
-    pool.addColorStop(1, css(col, 0));
-    ctx.fillStyle = pool;
-    ctx.fillRect(tx - 1.6, ty - 1.6, 3.2, 3.2);
-    ctx.restore();
   }
 
-  private drawDrone(game: Game, pal: Palette): void {
-    const c = game.chaser;
-    if (!c.active && game.mode !== 'intro') return;
+  /** Speech bubble over the guard ("Stop!", "Gotcha!"). */
+  private drawShout(game: Game, pal: Palette, o: RenderOptions): void {
+    const gd = game.guard;
+    if (!gd.active || !o.shout || !this.guardJ) return;
+    const age = gd.shoutAge;
+    if (age > 1.8) return;
+    const cam = game.camera;
+    const ppm = this.h / cam.viewH;
+    const head = this.guardJ.head;
+    let x = (head[0] - cam.left) * ppm;
+    const y = this.h / 2 - (head[1] + 0.45 - cam.y) * ppm;
+    x = clamp(x, 70, this.w - 70);
+    const text = o.shout(gd.shoutKind);
     const ctx = this.ctx;
-    const fg = pal.fg;
+    const pop = easeOutBack(Math.min(1, age / 0.25));
+    const fade = 1 - clamp((age - 1.4) / 0.4, 0, 1);
     ctx.save();
-    ctx.translate(c.x, c.y);
-    ctx.rotate(-c.tilt);
-    ctx.fillStyle = css(fg);
-    ctx.strokeStyle = css(fg);
-    ctx.lineCap = 'round';
-    // arms and rotors
-    ctx.lineWidth = 0.07;
+    ctx.globalAlpha = fade;
+    ctx.translate(x, y);
+    ctx.scale(pop, pop);
+    ctx.font = '800 15px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    const tw = ctx.measureText(text).width;
+    const bw = tw + 22;
+    const bh = 28;
+    ctx.fillStyle = css(mix(pal.text, [255, 255, 255], 0.92));
     ctx.beginPath();
-    ctx.moveTo(-0.62, 0.14);
-    ctx.lineTo(0.62, 0.14);
-    ctx.moveTo(-0.62, 0.14);
-    ctx.lineTo(-0.62, 0.26);
-    ctx.moveTo(0.62, 0.14);
-    ctx.lineTo(0.62, 0.26);
-    ctx.stroke();
-    const blur = mix(fg, pal.haze, 0.45);
-    ctx.fillStyle = css(blur, 0.7);
-    const spin = Math.abs(Math.sin(this.time * 60));
-    for (const rx of [-0.62, 0.62]) {
-      ctx.beginPath();
-      ctx.ellipse(rx, 0.28, 0.42 * (0.6 + 0.4 * spin), 0.035, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // body
-    ctx.fillStyle = css(fg);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 0.48, 0.2, 0, 0, Math.PI * 2);
+    ctx.roundRect(-bw / 2, -bh, bw, bh, 9);
+    ctx.moveTo(-6, -1);
+    ctx.lineTo(0, 9);
+    ctx.lineTo(7, -1);
     ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-0.3, -0.12);
-    ctx.lineTo(-0.38, -0.32);
-    ctx.moveTo(0.3, -0.12);
-    ctx.lineTo(0.38, -0.32);
-    ctx.lineWidth = 0.05;
-    ctx.stroke();
-    // sensor eye
-    const danger = c.danger;
-    const pulse = 0.6 + 0.4 * Math.sin(this.time * (6 + danger * 10));
-    const eye: RGB = [255, 60 + 90 * (1 - danger), 50];
-    ctx.fillStyle = css(eye, 0.25 * pulse);
-    ctx.beginPath();
-    ctx.arc(0.36, -0.06, 0.24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = css(eye);
-    ctx.beginPath();
-    ctx.arc(0.36, -0.06, 0.07, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = css([200, 40, 36]);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 0, -bh / 2 + 1);
     ctx.restore();
   }
 
@@ -840,7 +828,7 @@ export class Renderer {
     ctx.drawImage(this.vignette, 0, 0, w, h);
     ctx.globalAlpha = 1;
 
-    const danger = game.chaser.danger;
+    const danger = game.guard.danger;
     if (danger > 0.01 && game.player.alive) {
       const pulse = 0.65 + 0.35 * Math.sin(this.time * (5 + danger * 7));
       const g = ctx.createLinearGradient(0, 0, w * 0.35, 0);
@@ -849,11 +837,11 @@ export class Renderer {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w * 0.35, h);
     }
-    // off-screen drone marker
-    const c = game.chaser;
-    if (c.active && game.player.alive && c.x < game.camera.left + 0.3) {
+    // off-screen guard marker
+    const c = game.guard;
+    if (c.active && game.player.alive && c.rx < game.camera.left + 0.3) {
       const ppm = h / game.camera.viewH;
-      const y = clamp(h / 2 - (c.y - game.camera.y) * ppm, 30, h - 30);
+      const y = clamp(h / 2 - (c.ry + 1.2 - game.camera.y) * ppm, 30, h - 30);
       const a = 0.5 + 0.5 * danger;
       ctx.fillStyle = css([255, 80, 70], a * (0.7 + 0.3 * Math.sin(this.time * 8)));
       ctx.beginPath();
@@ -870,4 +858,21 @@ export class Renderer {
       this.flash *= 0.9;
     }
   }
+}
+
+/** Light for characters: tint toward the scene silhouette, rim from the sun / moon position on screen. */
+export function sceneLight(pal: Palette, w: number, h: number): Light {
+  const dx = 0.43 * (w / Math.max(1, h));
+  const dy = 0.62 - pal.sunY;
+  const len = Math.hypot(dx, dy) || 1;
+  const night = pal.stars;
+  return {
+    dir: [dx / len, dy / len],
+    rim: mix(mix(pal.sunGlow, pal.sun, 0.45), WHITE, 0.15),
+    rimAmt: 0.42 + 0.22 * (1 - night),
+    rimW: 0.017,
+    tint: pal.fg,
+    tintAmt: 0.3 + 0.24 * night,
+    far: 0.2,
+  };
 }

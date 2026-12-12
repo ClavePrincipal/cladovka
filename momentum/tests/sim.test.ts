@@ -13,7 +13,7 @@ function simulate(seed: number, tutorial: boolean, maxDistance: number, style?: 
   while (t < 600 && g.distance < maxDistance && g.mode !== 'over') {
     botAct(g, style);
     if (noFlow) g.flow = 0;
-    if (noChase) g.chaser.lag = 15;
+    if (noChase) g.guard.active = false;
     g.step(dt);
     t += dt;
   }
@@ -78,16 +78,16 @@ describe('chase balance', () => {
       expect(g.distance).toBeGreaterThan(700);
       total += g.distance;
     }
-    // ...but the drone does eventually catch someone who never builds flow
+    // ...but the guard does eventually catch someone who never builds flow
     expect(total / 6).toBeLessThan(5000);
   });
 });
 
 describe('tutorial', () => {
-  it('can be completed and hands over to the drone', () => {
+  it('can be completed and hands over to the guard', () => {
     const g = simulate(42, true, 260);
     expect(g.mode).not.toBe('over');
     expect(g.world.hints.every((h) => h.done)).toBe(true);
-    expect(g.chaser.active).toBe(true);
+    expect(g.guard.active).toBe(true);
   });
 });

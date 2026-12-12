@@ -16,6 +16,10 @@ export class Camera {
   readonly anchor = 0.3;
   frozenY: number | null = null;
   reduceMotion = false;
+  /** 0 = gameplay framing, 1 = close-up on the runner (menu); in between for showpiece tricks */
+  focus = 0;
+  private focusCur = 0;
+  static readonly BASE_H = 10.6;
 
   get viewW(): number {
     return this.viewH * this.aspect;
@@ -30,6 +34,8 @@ export class Camera {
   }
 
   snap(player: Player, world: World): void {
+    this.focusCur = this.focus;
+    this.viewH = Camera.BASE_H * (1 - 0.4 * this.focusCur);
     this.x = player.x + (0.5 - this.anchor) * this.viewW;
     this.y = this.targetY(player, world);
     this.frozenY = null;
@@ -49,8 +55,9 @@ export class Camera {
   }
 
   update(dt: number, p: Player, world: World, flowLevel: number, px: number, py: number): void {
-    const wantH = 11.4 + flowLevel * 0.45 + this.punch;
-    this.viewH = damp(this.viewH, wantH, 1.5, dt);
+    this.focusCur = damp(this.focusCur, this.focus, this.focus > this.focusCur ? 5 : 1.6, dt);
+    const wantH = (Camera.BASE_H + flowLevel * 0.45 + this.punch) * (1 - 0.4 * this.focusCur);
+    this.viewH = damp(this.viewH, wantH, this.focusCur > 0.02 ? 6 : 1.5, dt);
     this.punch = damp(this.punch, 0, 4, dt);
 
     this.x = px + (0.5 - this.anchor) * this.viewW;

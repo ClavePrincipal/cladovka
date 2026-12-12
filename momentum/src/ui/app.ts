@@ -114,6 +114,7 @@ export class App {
     const accent = SCARVES[this.save.scarf]?.rgb ?? SCARVES[0].rgb;
     this.renderer.render(g, frozen ? 0 : dt, {
       label: (k) => this.i18n.popup(k),
+      shout: (k) => this.i18n.t(k ? 'shoutGot' : 'shoutStop'),
       accent,
       startPhase: this.startPhase,
       high: this.save.settings.quality === 'high',

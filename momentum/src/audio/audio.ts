@@ -35,6 +35,8 @@ export class Audio {
   private nextBeat = 0;
   private beat = 0;
   private alarmT = 0;
+  private guardPhase = 0;
+  private lastShout = 99;
   soundOn = true;
   musicOn = true;
 
@@ -120,36 +122,25 @@ export class Audio {
     ws.start();
     this.wind = { gain: wg, filter: wf };
 
-    // drone hum: detuned saws + rotor buzz
+    // tension rumble: rises as the guard closes in
     const dg = ctx.createGain();
     dg.gain.value = 0;
     const df = ctx.createBiquadFilter();
     df.type = 'lowpass';
-    df.frequency.value = 500;
+    df.frequency.value = 220;
     df.connect(dg).connect(this.sfx);
-    for (const f of [73.4, 74.1]) {
+    let buzz: OscillatorNode | null = null;
+    for (const f of [55, 55.35, 82.6]) {
       const o = ctx.createOscillator();
       o.type = 'sawtooth';
       o.frequency.value = f;
       const g = ctx.createGain();
-      g.gain.value = 0.25;
+      g.gain.value = f > 80 ? 0.12 : 0.25;
       o.connect(g).connect(df);
       o.start();
+      buzz = buzz ?? o;
     }
-    const buzz = ctx.createOscillator();
-    buzz.type = 'square';
-    buzz.frequency.value = 196;
-    const bg = ctx.createGain();
-    bg.gain.value = 0.06;
-    const lfo = ctx.createOscillator();
-    lfo.frequency.value = 23;
-    const lg = ctx.createGain();
-    lg.gain.value = 0.05;
-    lfo.connect(lg).connect(bg.gain);
-    buzz.connect(bg).connect(df);
-    buzz.start();
-    lfo.start();
-    this.drone = { gain: dg, filter: df, buzz };
+    this.drone = { gain: dg, filter: df, buzz: buzz! };
     this.nextChord = ctx.currentTime + 0.3;
     this.nextBeat = ctx.currentTime + 0.3;
   }
@@ -193,6 +184,36 @@ export class Audio {
     s.connect(f).connect(g).connect(this.sfx);
     s.start(t, Math.random() * 1.5);
     s.stop(t + dur + 0.05);
+  }
+
+  /** Security whistle: a trilled high tone, two short blasts. */
+  private whistle(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.soundOn) return;
+    for (const [at, dur] of [
+      [0, 0.18],
+      [0.26, 0.42],
+    ] as const) {
+      const t = ctx.currentTime + at;
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = 2850;
+      const trill = ctx.createOscillator();
+      trill.frequency.value = 38;
+      const tg = ctx.createGain();
+      tg.gain.value = 90;
+      trill.connect(tg).connect(o.frequency);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.05, t + 0.02);
+      g.gain.setValueAtTime(0.05, t + dur - 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(this.sfx);
+      o.start(t);
+      trill.start(t);
+      o.stop(t + dur + 0.05);
+      trill.stop(t + dur + 0.05);
+    }
   }
 
   private chime(step: number, gain = 0.12): void {
@@ -280,10 +301,10 @@ export class Audio {
         for (let i = 0; i < 10; i++) this.burst(0.03, 0.04, 'bandpass', 2600 + Math.random() * 900, 2, i * 0.035);
         break;
       case 'caught':
-        this.tone(880, 0.12, 0.1, 'square', 0);
-        this.tone(660, 0.3, 0.1, 'square', 0.12);
-        this.tone(55, 0.8, 0.4, 'sine', 0, 30);
-        this.burst(0.6, 0.15, 'lowpass', 2500, 1, 0, 200);
+        this.tone(65, 0.4, 0.45, 'sine', 0, 32);
+        this.burst(0.35, 0.22, 'lowpass', 1400, 1, 0, 200);
+        this.burst(0.25, 0.08, 'bandpass', 2500, 1.5, 0.05, 900);
+        this.tone(55, 0.9, 0.25, 'sine', 0.2, 30);
         break;
       case 'gameOver':
         this.tone(900, 0.9, 0.05, 'sine', 0, 180);
@@ -304,7 +325,7 @@ export class Audio {
     }
   }
 
-  /** Continuous layers: wind, drone, alarm and the adaptive music. */
+  /** Continuous layers: wind, the guard (rumble, boots, whistle, heartbeat) and the adaptive music. */
   update(game: Game, dt: number, playing: boolean): void {
     const ctx = this.ctx;
     if (!ctx || !this.wind || !this.drone) return;
@@ -315,18 +336,36 @@ export class Audio {
     this.wind.gain.gain.setTargetAtTime(playing ? 0.015 + speed * 0.004 + air * 0.03 : 0.006, t, 0.15);
     this.wind.filter.frequency.setTargetAtTime(250 + speed * 70 + air * 500, t, 0.15);
 
-    const c = game.chaser;
-    const near = c.active ? Math.max(0, 1 - c.lag / 16) : 0;
-    this.drone.gain.gain.setTargetAtTime(playing || game.mode === 'over' ? 0.015 + near * near * 0.11 : 0, t, 0.2);
-    this.drone.filter.frequency.setTargetAtTime(300 + near * 900, t, 0.2);
-    this.drone.buzz.frequency.setTargetAtTime(180 + near * 60, t, 0.3);
+    const c = game.guard;
+    const near = c.active ? Math.max(0, 1 - c.delay / 2.1) : 0;
+    this.drone.gain.gain.setTargetAtTime(playing || game.mode === 'over' ? near * near * 0.16 : 0, t, 0.25);
+    this.drone.filter.frequency.setTargetAtTime(140 + near * 420, t, 0.25);
+
+    // his boots: heavy steps, louder as he closes in
+    if (c.active && (playing || game.mode === 'over') && c.state === 'run') {
+      const ph = c.runPhase;
+      const crossed = (q: number): boolean => (this.guardPhase < ph ? this.guardPhase < q && ph >= q : this.guardPhase < q || ph >= q);
+      if (crossed(0.37) || crossed(0.87)) {
+        const v = near * near;
+        if (v > 0.02) {
+          this.tone(70, 0.09, 0.22 * v, 'sine', 0, 45);
+          this.burst(0.05, 0.12 * v, 'lowpass', 900);
+        }
+      }
+    }
+    this.guardPhase = c.runPhase;
+    // whistle when he shouts
+    if (c.shoutAge < this.lastShout && c.shoutKind === 0 && c.active) this.whistle();
+    this.lastShout = c.shoutAge;
 
     const danger = c.danger;
-    if (playing && danger > 0.55 && p.alive) {
+    if (playing && danger > 0.6 && p.alive) {
       this.alarmT -= dt;
       if (this.alarmT <= 0) {
-        this.tone(1046, 0.07, 0.035 + danger * 0.03, 'square');
-        this.alarmT = 0.55 - danger * 0.35;
+        // heartbeat
+        this.tone(58, 0.12, 0.16 + danger * 0.12, 'sine', 0, 40);
+        this.tone(52, 0.12, 0.1 + danger * 0.08, 'sine', 0.16, 38);
+        this.alarmT = 0.75 - danger * 0.35;
       }
     }
 

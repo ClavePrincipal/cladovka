@@ -1,6 +1,6 @@
 import { clamp, damp } from '../core/math';
 import { Camera } from './camera';
-import { Chaser } from './chaser';
+import { Guard } from './guard';
 import { Generator } from './generator';
 import { Particles } from './particles';
 import { Player, type Action, type PlayerEvent, type TrickKind } from './player';
@@ -71,7 +71,7 @@ export interface GameOptions {
 export class Game {
   world = new World();
   player = new Player();
-  chaser = new Chaser();
+  guard = new Guard();
   camera = new Camera();
   particles = new Particles();
   gen!: Generator;
@@ -138,7 +138,8 @@ export class Game {
     this.goBanner = 0;
     this.overDelay = 0;
     this.gen.ensure(80, 0);
-    this.chaser.reset(this.player.x, this.player.y);
+    this.guard.reset(this.player.x, this.player.y);
+    this.camera.focus = 1;
     this.camera.snap(this.player, this.world);
     this.rx = this.player.x;
     this.ry = this.player.y;
@@ -146,7 +147,7 @@ export class Game {
     this.modeT = 0;
   }
 
-  /** Begin the run: short intro (drone arrives, runner sets off). */
+  /** Begin the run: short intro (runner sets off, the guard bursts in from behind). */
   start(): void {
     this.mode = 'intro';
     this.modeT = 0;
@@ -191,6 +192,8 @@ export class Game {
     const alpha = this.acc / h;
     this.rx = this.player.prevX + (this.player.x - this.player.prevX) * alpha;
     this.ry = this.player.prevY + (this.player.y - this.player.prevY) * alpha;
+    this.guard.interpolate(alpha);
+    this.camera.focus = this.mode === 'menu' ? 1 : this.player.special ? 0.22 : 0;
     this.camera.update(dt * Math.max(0.35, this.timeScale), this.player, this.world, this.flowLevel, this.rx, this.ry);
   }
 
@@ -201,12 +204,12 @@ export class Game {
 
     if (this.mode === 'intro') {
       const runDelay = this.tutorial ? 0.35 : 0.95;
-      if (!this.tutorial && !this.chaser.active && this.modeT > 0.1) this.chaser.activate(T.chaser.startLag + 6);
       // explosive first step out of the crouch
       if (this.modeT >= runDelay && p.state === 'idle') p.startRunning(3.2);
       if (p.state !== 'idle') {
         this.mode = 'play';
         this.modeT = 0;
+        if (!this.tutorial) this.guard.activate(p, T.guard.maxDelay + 0.6);
       }
     }
 
@@ -214,6 +217,7 @@ export class Game {
       p.targetSpeed = TARGET_RUN_SPEED(this.flowLevel);
       const before = p.x;
       p.update(dt, this.world);
+      if (p.state !== 'idle') this.guard.record(p);
       this.runnerSpeed = (p.x - before) / dt;
       for (const e of p.events) this.onPlayerEvent(e);
       p.events.length = 0;
@@ -224,9 +228,11 @@ export class Game {
         this.collectShards();
         this.updateFlow(dt);
         this.updateHints();
-        if (this.chaser.caught && p.alive) {
+        if (this.guard.caught && p.alive) {
           p.state = 'caught';
           p.stateT = 0;
+          p.special = null;
+          this.guard.grab();
           this.endRun('caught');
         }
       } else if (this.mode === 'over') {
@@ -235,7 +241,7 @@ export class Game {
     }
 
     const frozen = this.mode !== 'play' || !p.alive;
-    this.chaser.update(dt, p.x, p.groundY, this.runnerSpeed, this.distance, frozen);
+    this.guard.update(dt, p, this.distance, frozen);
     if (this.goBanner > 0) this.goBanner -= dt;
 
     this.gen.ensure(Math.max(this.camera.right, p.x + 32) + 45, this.distance);
@@ -469,8 +475,7 @@ export class Game {
           if (p.x > h.at) {
             h.done = true;
             this.goBanner = 2.2;
-            this.chaser.activate(T.chaser.startLag);
-            this.chaser.x = p.x - 30;
+            this.guard.activate(p, T.guard.startDelay + 0.3);
             this.fx.push({ type: 'tutorialDone' });
           }
           break;

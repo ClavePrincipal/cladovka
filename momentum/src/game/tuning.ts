@@ -44,13 +44,13 @@ export const TUNING = {
     lowHeight: 0.82,
   },
 
-  chaser: {
-    startLag: 13,
-    maxLag: 17,
-    baseSpeed: 7.8,
-    rampPerKm: 1.0, // drone gets faster with distance
-    maxSpeed: 10.3,
-    catchLag: 0.8,
+  guard: {
+    startDelay: 1.5, // seconds of route behind the runner (~13 m at base speed)
+    maxDelay: 2.0, // he never falls further back than this
+    baseSpeed: 7.8, // m/s on the ground
+    rampPerKm: 1.4, // and gets faster with distance
+    maxSpeed: 11.1, // above the top flow speed: nobody outruns him forever
+    catchDelay: 0.1, // within arm's reach
   },
 
   flow: {

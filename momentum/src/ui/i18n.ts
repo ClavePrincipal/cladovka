@@ -17,7 +17,9 @@ const ru = {
   menu: 'Меню',
   back: 'Назад',
   retry: 'Ещё раз',
-  caught: 'Дрон догнал',
+  caught: 'Охранник поймал',
+  shoutStop: 'Стоять!',
+  shoutGot: 'Попался!',
   fell: 'Сорвался',
   distance: 'Дистанция',
   score: 'Очки',
@@ -50,7 +52,7 @@ const ru = {
   phase1: 'День',
   phase2: 'Закат',
   phase3: 'Ночь',
-  go: 'Дрон на хвосте — беги!',
+  go: 'Охранник на хвосте — беги!',
   recordToast: 'Новый рекорд!',
   m: 'м',
 };
@@ -71,7 +73,9 @@ const en: Dict = {
   menu: 'Menu',
   back: 'Back',
   retry: 'Run again',
-  caught: 'The drone got you',
+  caught: 'Security got you',
+  shoutStop: 'Stop right there!',
+  shoutGot: 'Gotcha!',
   fell: 'You fell',
   distance: 'Distance',
   score: 'Score',
@@ -104,7 +108,7 @@ const en: Dict = {
   phase1: 'Day',
   phase2: 'Dusk',
   phase3: 'Night',
-  go: 'Drone on your tail — run!',
+  go: 'Security on your tail — run!',
   recordToast: 'New record!',
   m: 'm',
 };
@@ -117,7 +121,7 @@ const HINTS: Record<Lang, Record<HintKind, [string, string]>> = {
     climb: ['↑', 'Свайп вверх у стены — взобраться'],
     trick: ['↑ →', 'Прыгни, а в воздухе свайп вверх или вправо — сальто'],
     roll: ['↓', 'Свайп вниз перед приземлением — перекат'],
-    go: ['', 'Дрон на хвосте — беги!'],
+    go: ['', 'Охранник на хвосте — беги!'],
   },
   en: {
     jump: ['↑', 'Swipe up to jump'],
@@ -126,7 +130,7 @@ const HINTS: Record<Lang, Record<HintKind, [string, string]>> = {
     climb: ['↑', 'Swipe up at a wall to climb it'],
     trick: ['↑ →', 'Jump, then swipe up or right in the air to flip'],
     roll: ['↓', 'Swipe down before landing to roll'],
-    go: ['', 'Drone on your tail — run!'],
+    go: ['', 'Security on your tail — run!'],
   },
 };
 
